@@ -1,4 +1,8 @@
-const API_KEY = 'REDACTED_GOOGLE_KEY_0000000000000000004';
+const API_KEY = process.env.GOOGLE_MAPS_API_KEY;
+if (!API_KEY) {
+  console.error("Error: GOOGLE_MAPS_API_KEY environment variable is not set.");
+  process.exit(1);
+}
 const lat = 19.0596; // Bandra center
 const lng = 72.8295;
 const radius = 1000;
