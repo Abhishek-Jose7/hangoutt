@@ -13,7 +13,7 @@ export interface CandidateZone {
 
 // Predefined candidate meetup zones — full Mumbai metropolitan area
 // Western Line, Central Line, Harbour Line, Navi Mumbai, Thane
-const MUMBAI_ZONES: CandidateZone[] = [
+export const MUMBAI_ZONES: CandidateZone[] = [
   // South Mumbai
   { name: 'Colaba', lat: 18.9219, lng: 72.8319 },
   { name: 'Fort', lat: 18.9389, lng: 72.8354 },
