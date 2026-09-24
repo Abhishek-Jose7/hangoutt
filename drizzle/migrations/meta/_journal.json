@@ -197,6 +197,20 @@
       "when": 1788796800008,
       "tag": "0031_1522_source_price_fix",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1788796800009,
+      "tag": "0032_d1_performance_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1790242008541,
+      "tag": "0029_add_indexes",
+      "breakpoints": true
     }
   ]
 }

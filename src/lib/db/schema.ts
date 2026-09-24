@@ -55,6 +55,7 @@ export const groupMembers = sqliteTable('group_members', {
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   uniqueGroupUser: uniqueIndex('group_members_group_user_idx').on(table.groupId, table.userId),
+  userIdIdx: index('group_members_user_idx').on(table.userId),
 }));
 
 // 4. Invites Table
@@ -67,7 +68,9 @@ export const invites = sqliteTable('invites', {
   expiresAt: integer('expires_at').notNull(), // Unix timestamp
   revoked: integer('revoked').default(0).notNull(), // 0 = false, 1 = true
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  groupIdx: index('invites_group_idx').on(table.groupId),
+}));
 
 // 5. Budgets Table
 export const budgets = sqliteTable('budgets', {
@@ -279,7 +282,9 @@ export const history = sqliteTable('history', {
   source: text('source').default('GROUP').notNull(), // GROUP | QUICK
   metadata: text('metadata'), // JSON — original quick-plan request (location, mode, budget, headcount, tags)
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  groupIdx: index('history_group_idx').on(table.groupId),
+}));
 
 // 13. Member Travel Metrics Table
 export const memberTravelMetrics = sqliteTable('member_travel_metrics', {
@@ -300,7 +305,9 @@ export const memberTravelMetrics = sqliteTable('member_travel_metrics', {
   totalTime: integer('total_time').default(0).notNull(),
   totalCost: integer('total_cost').default(0).notNull(),
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  planIdx: index('member_travel_metrics_plan_idx').on(table.planId),
+}));
 
 // 14. Zones Table
 export const zones = sqliteTable('zones', {
@@ -337,7 +344,10 @@ export const places = sqliteTable('places', {
   imageData: text('image_data'), // base64-encoded JPEG cached from Google Places
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  imageUrlIdx: index('places_image_url_idx').on(table.imageUrl),
+  sourcePlaceIdIdx: index('places_source_place_id_idx').on(table.sourcePlaceId),
+}));
 
 // 16. Place Categories Table
 export const placeCategories = sqliteTable('place_categories', {

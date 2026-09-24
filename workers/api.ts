@@ -934,7 +934,10 @@ async function savePlans(request: Request, env: Env, groupId: string) {
     `UPDATE groups SET status = 'VOTING', voting_status = 'OPEN', timer_expires_at = ?, generation_options = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
   ).bind(timerExpiresAt, genOptionsStr, groupId));
 
-  await env.DB.batch(statements);
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < statements.length; i += BATCH_SIZE) {
+    await env.DB.batch(statements.slice(i, i + BATCH_SIZE));
+  }
 
   return json({ success: true }, { headers: corsHeaders(env) });
 }
@@ -1038,7 +1041,10 @@ async function getPlans(request: Request, env: Env, groupId: string) {
       ).bind(venueId));
     }
     try {
-      await env.DB.batch(viewStatements);
+      const BATCH_SIZE = 50;
+      for (let i = 0; i < viewStatements.length; i += BATCH_SIZE) {
+        await env.DB.batch(viewStatements.slice(i, i + BATCH_SIZE));
+      }
     } catch (err) {
       console.error('Failed to batch update times_viewed metrics:', err);
     }
@@ -2547,16 +2553,8 @@ export default {
 
   async scheduled(event: { cron: string }, env: Env, ctx: any) {
     void ctx;
-    console.log(`Scheduled worker triggered with cron: ${event.cron}`);
-    const cron = event.cron;
-
-    // Keep only catalog-safe maintenance. Venue/event growth comes from reviewed web imports.
-    if (cron === '0 2 * * *') {
-      await computeZoneCoverage(env.DB);
-      await recomputePopularity(env.DB);
-      await runDedupePass(env.DB);
-      await resetDailyBudget(env.DB);
-    }
+    void env;
+    console.log(`Scheduled worker triggered with cron: ${event.cron} - background DB queries disabled.`);
   }
 };
 
