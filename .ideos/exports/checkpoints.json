@@ -576,6 +576,30 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-09-08T10:49:40.069Z"
+    },
+    {
+      "id": "d7bf2c9e-ddc1-4780-b001-7e8cb2d43b9d",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "heaha",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"src/app/(app)/quick-plan/page.tsx\",\"src/lib/services/planner.service.ts\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-09-08T11:25:15.791Z"
+    },
+    {
+      "id": "97a957f2-f6a1-4c46-a107-97b2c42e8e6c",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "Fix D1 batch limits & add missing indexes to reduce row reads",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"src/app/(app)/groups/[id]/page.tsx\",\"src/lib/services/planner.service.ts\",\"wrangler.jsonc\",\"drizzle/migrations/0029_add_indexes.sql\",\"drizzle/migrations/0032_d1_performance_indexes.sql\",\"drizzle/migrations/meta/0029_snapshot.json\",\"drizzle/migrations/meta/_journal.json\",\"src/lib/db/schema.ts\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-09-24T09:27:54.439Z"
     }
   ]
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import PageContainer from '@/components/shared/PageContainer';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -73,10 +73,17 @@ function getPlanBackgroundImage(plan: any): string {
   return getZoneImageUrl(plan.meetupZone);
 }
 
-function getFallbackImageUrl(category: string): string {
+function getFallbackImageUrl(category: string, name?: string): string {
   const cat = (category ?? '').toUpperCase();
-  if (['CAFE', 'RESTAURANT', 'DESSERT'].includes(cat)) {
-    return '/images/cafe_active.webp';
+  const seed = (name || 'mumbai').split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+  const cafeImgs = [
+    'https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=600&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1551024709-8f23befc6f87?w=600&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1511512578047-dfb367046420?w=600&auto=format&fit=crop&q=80',
+  ];
+  if (['CAFE', 'RESTAURANT', 'DESSERT', 'ARCADE', 'PARK'].includes(cat)) {
+    return cafeImgs[seed % cafeImgs.length];
   }
   return '/images/mumbai_map.webp';
 }
@@ -131,7 +138,7 @@ function getSlotImageUrl(slot: any): string {
     return 'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=300&auto=format&fit=crop&q=60';
   }
 
-  return slot.imageUrl || getFallbackImageUrl(slot.category);
+  return slot.imageUrl || getFallbackImageUrl(slot.category, slot.name);
 }
 
 function getCategoryIcon(category: string) {
@@ -187,8 +194,7 @@ export default function GroupDetailsPage() {
   const [isCasting, setIsCasting] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [historyRecord, setHistoryRecord] = useState<any>(null);
-
-
+  const statusRef = useRef<string | null>(null);
 
   const carouselRef = React.useRef<HTMLDivElement>(null);
 
@@ -208,6 +214,9 @@ export default function GroupDetailsPage() {
       const res = await getGroupDetailsAction(groupId);
       if (res.success) {
         setData(res.data);
+        if (res.data.group?.status) {
+          statusRef.current = res.data.group.status;
+        }
         if (res.data.currentUser.budget) {
           setBudgetVal(res.data.currentUser.budget.toString());
         }
@@ -271,12 +280,15 @@ export default function GroupDetailsPage() {
       void loadData();
     }, 0);
 
-    // Polling interval to reflect live updates (every 5 seconds)
+    // Polling interval to reflect live updates (every 15 seconds)
     const interval = setInterval(() => {
+      if (statusRef.current === 'COMPLETED' || statusRef.current === 'ARCHIVED') {
+        return;
+      }
       if (document.visibilityState === 'visible') {
         void loadData();
       }
-    }, 5000);
+    }, 15000);
 
     return () => {
       window.clearTimeout(initialLoad);
