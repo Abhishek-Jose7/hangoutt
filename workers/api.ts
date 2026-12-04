@@ -29,16 +29,17 @@ const JSON_HEADERS = {
   'Content-Type': 'application/json',
 };
 
-// Warm Worker isolates can serve the admin catalogue without another full D1
-// scan. Mutations invalidate this short-lived cache.
-let adminPlacesMemoryCache: { expiresAt: number; body: string } | null = null;
+// Warm Worker isolates can serve short-lived caches for admin & zone reads.
+// Mutations invalidate these caches immediately.
+const adminPlacesMemoryCache = new Map<string, { expiresAt: number; body: string }>();
 const ADMIN_PLACES_MEMORY_CACHE_MS = 30_000;
-function clearAdminPlacesMemoryCache() {
-  adminPlacesMemoryCache = null;
-}
-
 const zonePlacesMemoryCache = new Map<string, { expiresAt: number; body: string }>();
 const ZONE_PLACES_MEMORY_CACHE_MS = 20_000;
+
+function clearAdminPlacesMemoryCache() {
+  adminPlacesMemoryCache.clear();
+  zonePlacesMemoryCache.clear();
+}
 
 function mumbaiDateString(date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -66,7 +67,7 @@ function json(data: unknown, init: ResponseInit = {}) {
 function corsHeaders(env: Env) {
   return {
     'Access-Control-Allow-Origin': env.CORS_ORIGIN || '*',
-    'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
+    'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type,Authorization',
   };
 }
@@ -164,6 +165,51 @@ async function findUserByClerkId(db: D1Database, clerkId: string) {
 
 function normalizeInviteCode(code: string) {
   return code.trim().toUpperCase().replace(/[IL1]/g, 'L').replace(/[O0]/g, '0');
+}
+
+type WorkerUser = { id: string; clerkId: string; email: string; name: string; imageUrl: string | null };
+
+async function requireGroupMemberWorker(
+  db: D1Database,
+  env: Env,
+  groupId: string,
+  clerkId: string,
+  requireAdmin = false
+): Promise<{ user: WorkerUser; role: string } | Response> {
+  if (!clerkId) {
+    return json(
+      { success: false, error: { code: 'VALIDATION_ERROR', message: 'Missing clerkId.' } },
+      { status: 422, headers: corsHeaders(env) }
+    );
+  }
+  const user = await findUserByClerkId(db, clerkId);
+  if (!user) {
+    return json(
+      { success: false, error: { code: 'NOT_FOUND', message: 'User has not been synced to D1 yet.' } },
+      { status: 404, headers: corsHeaders(env) }
+    );
+  }
+  const member = await db
+    .prepare(`SELECT role FROM group_members WHERE group_id = ? AND user_id = ?`)
+    .bind(groupId, user.id)
+    .first<{ role: string }>();
+  if (!member) {
+    return json(
+      { success: false, error: { code: 'FORBIDDEN', message: 'You are not a member of this group.' } },
+      { status: 403, headers: corsHeaders(env) }
+    );
+  }
+  if (requireAdmin && member.role !== 'ADMIN') {
+    return json(
+      { success: false, error: { code: 'FORBIDDEN', message: 'Only a group admin can perform this action.' } },
+      { status: 403, headers: corsHeaders(env) }
+    );
+  }
+  return { user, role: member.role };
+}
+
+function isWithinMumbaiRegion(lat: number, lng: number) {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 18.80 && lat <= 19.50 && lng >= 72.60 && lng <= 73.30;
 }
 
 async function createGroup(request: Request, env: Env) {
@@ -360,7 +406,7 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
     );
   }
 
-  const [membersRes, budgetsRes, locationsRes, summaryRes] = await Promise.all([
+  const [membersRes, budgetsRes, locationsRes] = await Promise.all([
     env.DB
       .prepare(
         `SELECT
@@ -369,6 +415,7 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
           u.name,
           u.email,
           u.image_url AS imageUrl,
+          u.favorite_activities AS favoriteActivities,
           gm.role,
           gm.vibes,
           gm.is_present AS isPresent,
@@ -381,31 +428,50 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
       .all(),
     env.DB.prepare(`SELECT * FROM budgets WHERE group_id = ?`).bind(groupId).all(),
     env.DB.prepare(`SELECT * FROM locations WHERE group_id = ?`).bind(groupId).all(),
-    env.DB.prepare(`SELECT 1`).bind().all() // placeholder since we calculate summary in JS now
   ]);
 
-  const members = (membersRes.results || []) as Array<{ userId: string; name: string; role: string; isPresent: number }>;
-  members.forEach((m) => {
-    m.isPresent = 1;
-  });
-  const presentMembers = members;
-  const presentUserIds = presentMembers.map(m => m.userId);
+  const members = (membersRes.results || []) as Array<{
+    userId: string;
+    name: string;
+    role: string;
+    isPresent: number;
+    favoriteActivities?: string | null;
+  }>;
+  const presentMembers = members.filter((m) => (m.isPresent ?? 1) === 1);
+  const presentUserIdSet = new Set(presentMembers.map((m) => m.userId));
+
+  const preferredCategoriesSet = new Set<string>();
+  for (const m of presentMembers) {
+    if (!m.favoriteActivities) continue;
+    try {
+      const parsed = JSON.parse(m.favoriteActivities);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item.trim()) preferredCategoriesSet.add(item.trim());
+        }
+      }
+    } catch {
+      // Ignore malformed stored activity lists
+    }
+  }
+  const preferredCategories = Array.from(preferredCategoriesSet);
 
   const budgets = ((budgetsRes.results || []) as Array<{ user_id: string; max_budget: number; travel_included: number | null }>)
-    .filter(b => presentUserIds.includes(b.user_id));
+    .filter((b) => presentUserIdSet.has(b.user_id));
   const locations = ((locationsRes.results || []) as Array<{
     id: string;
     user_id: string;
     lat: number;
     lng: number;
     location_name: string | null;
-  }>).filter(l => presentUserIds.includes(l.user_id));
+  }>).filter((l) => presentUserIdSet.has(l.user_id));
 
-  const cleanMembers = members.map((m) => {
+  const cleanMembers = members.map(({ favoriteActivities: _fav, ...m }) => {
     const budgetRec = budgets.find((b) => b.user_id === m.userId);
     return {
       ...m,
-      budget: budgetRec ? budgetRec.max_budget : null
+      isPresent: (m.isPresent ?? 1) === 1 ? 1 : 0,
+      budget: budgetRec ? budgetRec.max_budget : null,
     };
   });
 
@@ -450,6 +516,7 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
       data: {
         group: { ...group, isReady },
         members: cleanMembers,
+        preferredCategories,
         budgetSummary,
         submittedBudgetUserIds: budgets.map((budget) => budget.user_id),
         locations: cleanLocations,
@@ -478,30 +545,53 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
 function isGroupReady(
   status: string,
   members: Array<{ userId: string; isPresent?: number }>,
-  budgets: Array<{ user_id: string }>,
-  locations: Array<{ user_id: string }>
+  budgets: Array<{ user_id?: string; userId?: string }>,
+  locations: Array<{ user_id?: string; userId?: string }>
 ) {
   if (status !== 'COLLECTING_DETAILS' && status !== 'READY_TO_GENERATE') {
     return ['READY_TO_GENERATE', 'GENERATING', 'VOTING', 'COMPLETED', 'ARCHIVED'].includes(status);
   }
 
-  return members.length > 0;
+  const presentMembers = members.filter((m) => (m.isPresent ?? 1) === 1);
+  if (presentMembers.length === 0) return false;
+
+  const budgetUsers = new Set(budgets.map((b) => b.user_id ?? b.userId).filter(Boolean));
+  const locationUsers = new Set(locations.map((l) => l.user_id ?? l.userId).filter(Boolean));
+  return presentMembers.every((m) => budgetUsers.has(m.userId) && locationUsers.has(m.userId));
 }
 
 async function joinGroup(request: Request, env: Env) {
   const body = await readJson<{ user: ApiUser; inviteCode: string }>(request);
-  const user = await upsertUser(env.DB, body.user);
-  const normalized = normalizeInviteCode(body.inviteCode);
+  if (!body.inviteCode || !body.user?.clerkId) {
+    return json(
+      { success: false, error: { code: 'VALIDATION_ERROR', message: 'Missing inviteCode or user.' } },
+      { status: 422, headers: corsHeaders(env) }
+    );
+  }
 
-  const invites = await env.DB
+  const user = await upsertUser(env.DB, body.user);
+  const directCode = body.inviteCode.trim().toUpperCase();
+  let invite = await env.DB
     .prepare(
       `SELECT i.id, i.group_id AS groupId, i.invite_code AS inviteCode, i.expires_at AS expiresAt, i.revoked
        FROM invites i
-       WHERE i.revoked = 0`
+       WHERE i.invite_code = ? AND i.revoked = 0`
     )
-    .all<{ groupId: string; inviteCode: string; expiresAt: number; revoked: number }>();
+    .bind(directCode)
+    .first<{ id: string; groupId: string; inviteCode: string; expiresAt: number; revoked: number }>();
 
-  const invite = (invites.results || []).find((item) => normalizeInviteCode(item.inviteCode) === normalized);
+  if (!invite) {
+    const normalized = normalizeInviteCode(body.inviteCode);
+    const invites = await env.DB
+      .prepare(
+        `SELECT i.id, i.group_id AS groupId, i.invite_code AS inviteCode, i.expires_at AS expiresAt, i.revoked
+         FROM invites i
+         WHERE i.revoked = 0`
+      )
+      .all<{ id: string; groupId: string; inviteCode: string; expiresAt: number; revoked: number }>();
+    invite = (invites.results || []).find((item) => normalizeInviteCode(item.inviteCode) === normalized) ?? null;
+  }
+
   if (!invite) {
     return json(
       { success: false, error: { code: 'NOT_FOUND', message: 'Active invite code not found.' } },
@@ -525,6 +615,30 @@ async function joinGroup(request: Request, env: Env) {
     return json({ success: true, data: existing }, { headers: corsHeaders(env) });
   }
 
+  const group = await getGroupById(env.DB, invite.groupId) as {
+    status: string;
+    maxMembers: number;
+    memberCount: number;
+  } | null;
+  if (!group || group.status === 'DELETED' || group.status === 'ARCHIVED') {
+    return json(
+      { success: false, error: { code: 'GROUP_UNAVAILABLE', message: 'This group is no longer accepting members.' } },
+      { status: 404, headers: corsHeaders(env) }
+    );
+  }
+  if (!['COLLECTING_MEMBERS', 'COLLECTING_DETAILS', 'READY_TO_GENERATE'].includes(group.status)) {
+    return json(
+      { success: false, error: { code: 'GROUP_LOCKED', message: 'This group has already started voting or completed.' } },
+      { status: 409, headers: corsHeaders(env) }
+    );
+  }
+  if (Number(group.memberCount ?? 0) >= Number(group.maxMembers ?? 20)) {
+    return json(
+      { success: false, error: { code: 'GROUP_FULL', message: 'This group has reached its maximum member limit.' } },
+      { status: 409, headers: corsHeaders(env) }
+    );
+  }
+
   const member = {
     id: uuid(),
     groupId: invite.groupId,
@@ -532,23 +646,34 @@ async function joinGroup(request: Request, env: Env) {
     role: 'MEMBER',
   };
 
-  await env.DB
-    .prepare(`INSERT INTO group_members (id, group_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`)
-    .bind(member.id, member.groupId, member.userId)
-    .run();
+  const statements = [
+    env.DB
+      .prepare(`INSERT INTO group_members (id, group_id, user_id, role) VALUES (?, ?, ?, 'MEMBER')`)
+      .bind(member.id, member.groupId, member.userId),
+  ];
+  if (group.status === 'READY_TO_GENERATE') {
+    statements.push(
+      env.DB
+        .prepare(`UPDATE groups SET status = 'COLLECTING_DETAILS', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+        .bind(invite.groupId)
+    );
+  }
+  await env.DB.batch(statements);
 
   return json({ success: true, data: member }, { headers: corsHeaders(env) });
 }
 
 async function submitBudget(request: Request, env: Env, groupId: string) {
   const body = await readJson<{ clerkId: string; maxBudget: number; travelIncluded?: boolean }>(request);
-  const user = await findUserByClerkId(env.DB, body.clerkId);
-  if (!user) {
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId);
+  if (auth instanceof Response) return auth;
+  if (!Number.isFinite(body.maxBudget) || body.maxBudget <= 0 || body.maxBudget > 500000) {
     return json(
-      { success: false, error: { code: 'NOT_FOUND', message: 'User has not been synced to D1 yet.' } },
-      { status: 404, headers: corsHeaders(env) }
+      { success: false, error: { code: 'VALIDATION_ERROR', message: 'Budget must be a positive number.' } },
+      { status: 422, headers: corsHeaders(env) }
     );
   }
+  const { user } = auth;
 
   const id = uuid();
   const travelIncludedVal = body.travelIncluded === false ? 0 : 1;
@@ -577,13 +702,21 @@ async function submitBudget(request: Request, env: Env, groupId: string) {
 
 async function submitLocation(request: Request, env: Env, groupId: string) {
   const body = await readJson<{ clerkId: string; lat: number; lng: number; locationName?: string | null }>(request);
-  const user = await findUserByClerkId(env.DB, body.clerkId);
-  if (!user) {
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId);
+  if (auth instanceof Response) return auth;
+  if (!isWithinMumbaiRegion(body.lat, body.lng)) {
     return json(
-      { success: false, error: { code: 'NOT_FOUND', message: 'User has not been synced to D1 yet.' } },
-      { status: 404, headers: corsHeaders(env) }
+      {
+        success: false,
+        error: {
+          code: 'OUT_OF_REGION',
+          message: 'Hangoutt currently supports Mumbai, Navi Mumbai, and Thane locations only.',
+        },
+      },
+      { status: 422, headers: corsHeaders(env) }
     );
   }
+  const { user } = auth;
 
   const id = uuid();
   await env.DB
@@ -611,17 +744,13 @@ async function submitLocation(request: Request, env: Env, groupId: string) {
 
 async function submitVibes(request: Request, env: Env, groupId: string) {
   const body = await readJson<{ clerkId: string; vibes: string[] }>(request);
-  const user = await findUserByClerkId(env.DB, body.clerkId);
-  if (!user) {
-    return json(
-      { success: false, error: { code: 'NOT_FOUND', message: 'User has not been synced to D1 yet.' } },
-      { status: 404, headers: corsHeaders(env) }
-    );
-  }
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId);
+  if (auth instanceof Response) return auth;
+  const { user } = auth;
 
   await env.DB
     .prepare(`UPDATE group_members SET vibes = ? WHERE group_id = ? AND user_id = ?`)
-    .bind(JSON.stringify(body.vibes), groupId, user.id)
+    .bind(JSON.stringify(Array.isArray(body.vibes) ? body.vibes : []), groupId, user.id)
     .run();
 
   const member = await env.DB
@@ -676,7 +805,7 @@ async function startDetailsCollection(request: Request, env: Env, groupId: strin
 
 async function updateReadiness(db: D1Database, groupId: string) {
   const group = await db.prepare(`SELECT status FROM groups WHERE id = ?`).bind(groupId).first<{ status: string }>();
-  if (!group || group.status !== 'COLLECTING_DETAILS') return;
+  if (!group || (group.status !== 'COLLECTING_DETAILS' && group.status !== 'READY_TO_GENERATE')) return;
 
   const [membersRes, budgetsRes, locationsRes] = await Promise.all([
     db.prepare(`SELECT user_id AS userId, is_present AS isPresent FROM group_members WHERE group_id = ?`).bind(groupId).all<{ userId: string; isPresent: number }>(),
@@ -684,10 +813,21 @@ async function updateReadiness(db: D1Database, groupId: string) {
     db.prepare(`SELECT user_id AS userId FROM locations WHERE group_id = ?`).bind(groupId).all<{ userId: string }>(),
   ]);
 
-  const members = membersRes.results || [];
-  if (members.length > 0) {
+  const ready = isGroupReady(
+    group.status,
+    membersRes.results || [],
+    budgetsRes.results || [],
+    locationsRes.results || []
+  );
+
+  if (ready && group.status === 'COLLECTING_DETAILS') {
     await db
       .prepare(`UPDATE groups SET status = 'READY_TO_GENERATE', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+      .bind(groupId)
+      .run();
+  } else if (!ready && group.status === 'READY_TO_GENERATE') {
+    await db
+      .prepare(`UPDATE groups SET status = 'COLLECTING_DETAILS', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
       .bind(groupId)
       .run();
   }
@@ -738,6 +878,7 @@ async function getUser(request: Request, env: Env) {
   const user = await env.DB.prepare(
     `SELECT id, clerk_id AS clerkId, email, name, image_url AS imageUrl,
             preferred_budget_min AS preferredBudgetMin, preferred_budget_max AS preferredBudgetMax,
+            preferred_travel_radius_km AS preferredTravelRadiusKm,
             favorite_activities AS favoriteActivities
      FROM users WHERE clerk_id = ?`
   ).bind(clerkId).first();
@@ -753,6 +894,7 @@ async function updateUserProfile(request: Request, env: Env) {
     name: string;
     preferredBudgetMin?: number;
     preferredBudgetMax?: number;
+    preferredTravelRadiusKm?: number;
     favoriteActivities?: string[];
   }>(request);
 
@@ -763,13 +905,17 @@ async function updateUserProfile(request: Request, env: Env) {
 
   const minB = body.preferredBudgetMin !== undefined ? body.preferredBudgetMin : null;
   const maxB = body.preferredBudgetMax !== undefined ? body.preferredBudgetMax : null;
+  const radiusKm =
+    body.preferredTravelRadiusKm !== undefined && Number.isFinite(body.preferredTravelRadiusKm)
+      ? Math.max(1, Math.min(50, Math.round(body.preferredTravelRadiusKm)))
+      : null;
   const favAct = body.favoriteActivities ? JSON.stringify(body.favoriteActivities) : null;
 
   await env.DB.prepare(
     `UPDATE users
-     SET name = ?, preferred_budget_min = ?, preferred_budget_max = ?, favorite_activities = ?, updated_at = CURRENT_TIMESTAMP
+     SET name = ?, preferred_budget_min = ?, preferred_budget_max = ?, preferred_travel_radius_km = ?, favorite_activities = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`
-  ).bind(body.name, minB, maxB, favAct, user.id).run();
+  ).bind(body.name, minB, maxB, radiusKm, favAct, user.id).run();
 
   const updated = {
     id: user.id,
@@ -779,10 +925,197 @@ async function updateUserProfile(request: Request, env: Env) {
     imageUrl: user.imageUrl,
     preferredBudgetMin: minB,
     preferredBudgetMax: maxB,
+    preferredTravelRadiusKm: radiusKm,
     favoriteActivities: body.favoriteActivities || []
   };
 
   return json({ success: true, data: updated }, { headers: corsHeaders(env) });
+}
+
+async function syncUserWebhookWorker(request: Request, env: Env) {
+  const body = await readJson<{ user: ApiUser }>(request);
+  if (!body.user?.clerkId || !body.user?.email) {
+    return json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Missing user fields.' } }, { status: 422, headers: corsHeaders(env) });
+  }
+  const user = await upsertUser(env.DB, body.user);
+  return json({ success: true, data: user }, { headers: corsHeaders(env) });
+}
+
+async function deleteUserWebhookWorker(request: Request, env: Env, clerkId: string) {
+  void request;
+  const user = await findUserByClerkId(env.DB, clerkId);
+  if (!user) {
+    return json({ success: true, data: { deleted: false } }, { headers: corsHeaders(env) });
+  }
+
+  const ownedGroups = await env.DB
+    .prepare(`SELECT id FROM groups WHERE creator_id = ? AND status != 'DELETED'`)
+    .bind(user.id)
+    .all<{ id: string }>();
+
+  const statements: D1PreparedStatement[] = [];
+  for (const grp of ownedGroups.results || []) {
+    const successor = await env.DB
+      .prepare(
+        `SELECT user_id AS userId FROM group_members
+         WHERE group_id = ? AND user_id != ?
+         ORDER BY CASE WHEN role = 'ADMIN' THEN 0 ELSE 1 END, created_at ASC
+         LIMIT 1`
+      )
+      .bind(grp.id, user.id)
+      .first<{ userId: string }>();
+
+    if (successor) {
+      statements.push(
+        env.DB.prepare(`UPDATE groups SET creator_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(successor.userId, grp.id),
+        env.DB.prepare(`UPDATE group_members SET role = 'ADMIN' WHERE group_id = ? AND user_id = ?`).bind(grp.id, successor.userId)
+      );
+    } else {
+      statements.push(
+        env.DB.prepare(`UPDATE groups SET status = 'DELETED', voting_status = 'CLOSED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(grp.id)
+      );
+    }
+  }
+
+  statements.push(
+    env.DB.prepare(`DELETE FROM votes WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM budgets WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM locations WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM member_travel_metrics WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM itinerary_feedback WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM venue_feedback WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM group_members WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(user.id)
+  );
+
+  for (let i = 0; i < statements.length; i += 50) {
+    await env.DB.batch(statements.slice(i, i + 50));
+  }
+  return json({ success: true, data: { deleted: true } }, { headers: corsHeaders(env) });
+}
+
+async function updateGroupWorker(request: Request, env: Env, groupId: string) {
+  const body = await readJson<{
+    clerkId: string;
+    name?: string;
+    description?: string | null;
+    groupType?: string;
+    vibes?: string[];
+    outingDate?: string | null;
+    outingTime?: string | null;
+  }>(request);
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId, true);
+  if (auth instanceof Response) return auth;
+
+  const updates: string[] = ['updated_at = CURRENT_TIMESTAMP'];
+  const params: unknown[] = [];
+  if (body.name !== undefined) {
+    const trimmed = body.name.trim();
+    if (!trimmed) {
+      return json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Group name cannot be empty.' } }, { status: 422, headers: corsHeaders(env) });
+    }
+    updates.push('name = ?');
+    params.push(trimmed);
+  }
+  if (body.description !== undefined) { updates.push('description = ?'); params.push(body.description); }
+  if (body.groupType !== undefined) { updates.push('group_type = ?'); params.push(body.groupType); }
+  if (body.vibes !== undefined) { updates.push('vibes = ?'); params.push(JSON.stringify(body.vibes)); }
+  if (body.outingDate !== undefined) { updates.push('outing_date = ?'); params.push(body.outingDate); }
+  if (body.outingTime !== undefined) { updates.push('outing_time = ?'); params.push(body.outingTime); }
+
+  params.push(groupId);
+  await env.DB.prepare(`UPDATE groups SET ${updates.join(', ')} WHERE id = ?`).bind(...params).run();
+  const group = await getGroupById(env.DB, groupId);
+  return json({ success: true, data: group }, { headers: corsHeaders(env) });
+}
+
+async function deleteGroupWorker(request: Request, env: Env, groupId: string) {
+  const url = new URL(request.url);
+  const clerkId = url.searchParams.get('clerkId') || (await readJson<{ clerkId?: string }>(request).catch(() => ({} as { clerkId?: string }))).clerkId || '';
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, clerkId, true);
+  if (auth instanceof Response) return auth;
+
+  await env.DB
+    .prepare(`UPDATE groups SET status = 'DELETED', voting_status = 'CLOSED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+    .bind(groupId)
+    .run();
+  return json({ success: true }, { headers: corsHeaders(env) });
+}
+
+async function archiveGroupWorker(request: Request, env: Env, groupId: string) {
+  const body = await readJson<{ clerkId: string }>(request);
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId, true);
+  if (auth instanceof Response) return auth;
+
+  await env.DB
+    .prepare(`UPDATE groups SET status = 'ARCHIVED', voting_status = 'CLOSED', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+    .bind(groupId)
+    .run();
+  const group = await getGroupById(env.DB, groupId);
+  return json({ success: true, data: group }, { headers: corsHeaders(env) });
+}
+
+async function leaveGroupWorker(request: Request, env: Env, groupId: string) {
+  const body = await readJson<{ clerkId: string }>(request);
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId);
+  if (auth instanceof Response) return auth;
+
+  const group = await getGroupById(env.DB, groupId) as { creatorId?: string } | null;
+  if (auth.role === 'ADMIN' || group?.creatorId === auth.user.id) {
+    return json(
+      { success: false, error: { code: 'TRANSFER_REQUIRED', message: 'Transfer ownership or delete the group before leaving as admin.' } },
+      { status: 400, headers: corsHeaders(env) }
+    );
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM votes WHERE group_id = ? AND user_id = ?`).bind(groupId, auth.user.id),
+    env.DB.prepare(`DELETE FROM budgets WHERE group_id = ? AND user_id = ?`).bind(groupId, auth.user.id),
+    env.DB.prepare(`DELETE FROM locations WHERE group_id = ? AND user_id = ?`).bind(groupId, auth.user.id),
+    env.DB.prepare(`DELETE FROM group_members WHERE group_id = ? AND user_id = ?`).bind(groupId, auth.user.id),
+  ]);
+  await updateReadiness(env.DB, groupId);
+  return json({ success: true }, { headers: corsHeaders(env) });
+}
+
+async function removeMemberWorker(request: Request, env: Env, groupId: string, targetUserId: string) {
+  const url = new URL(request.url);
+  const clerkId = url.searchParams.get('clerkId') || (await readJson<{ clerkId?: string }>(request).catch(() => ({} as { clerkId?: string }))).clerkId || '';
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, clerkId, true);
+  if (auth instanceof Response) return auth;
+  if (targetUserId === auth.user.id) {
+    return json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Admin cannot kick themselves.' } }, { status: 400, headers: corsHeaders(env) });
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM votes WHERE group_id = ? AND user_id = ?`).bind(groupId, targetUserId),
+    env.DB.prepare(`DELETE FROM budgets WHERE group_id = ? AND user_id = ?`).bind(groupId, targetUserId),
+    env.DB.prepare(`DELETE FROM locations WHERE group_id = ? AND user_id = ?`).bind(groupId, targetUserId),
+    env.DB.prepare(`DELETE FROM group_members WHERE group_id = ? AND user_id = ?`).bind(groupId, targetUserId),
+  ]);
+  await updateReadiness(env.DB, groupId);
+  return json({ success: true }, { headers: corsHeaders(env) });
+}
+
+async function transferOwnershipWorker(request: Request, env: Env, groupId: string) {
+  const body = await readJson<{ clerkId: string; newAdminUserId: string }>(request);
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId, true);
+  if (auth instanceof Response) return auth;
+
+  const target = await env.DB
+    .prepare(`SELECT id FROM group_members WHERE group_id = ? AND user_id = ?`)
+    .bind(groupId, body.newAdminUserId)
+    .first();
+  if (!target) {
+    return json({ success: false, error: { code: 'NOT_FOUND', message: 'Target member not found in group.' } }, { status: 404, headers: corsHeaders(env) });
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE groups SET creator_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(body.newAdminUserId, groupId),
+    env.DB.prepare(`UPDATE group_members SET role = 'MEMBER' WHERE group_id = ? AND user_id = ?`).bind(groupId, auth.user.id),
+    env.DB.prepare(`UPDATE group_members SET role = 'ADMIN' WHERE group_id = ? AND user_id = ?`).bind(groupId, body.newAdminUserId),
+  ]);
+  return json({ success: true }, { headers: corsHeaders(env) });
 }
 
 async function savePlans(request: Request, env: Env, groupId: string) {
@@ -869,8 +1202,8 @@ async function savePlans(request: Request, env: Env, groupId: string) {
         longest_travel_time, shortest_travel_time, travel_fairness_score,
         mandatory_cost, optional_cost_min, optional_cost_max, why_recommended,
         avg_auto_time, avg_auto_cost, avg_total_time, avg_total_cost, avg_walk_time,
-        generated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        archetype_key, archetype_label, generated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       plan.id, plan.groupId, plan.planIndex, plan.name, plan.tagline, plan.meetupZone, plan.budgetTier || 'BALANCED',
       plan.totalEstimatedCostPerHead, plan.totalDurationMinutes, plan.score,
@@ -880,7 +1213,7 @@ async function savePlans(request: Request, env: Env, groupId: string) {
       plan.longestTravelTime, plan.shortestTravelTime, plan.travelFairnessScore,
       plan.mandatoryCost || 0, plan.optionalCostMin || 0, plan.optionalCostMax || 0, plan.whyRecommended || null,
       plan.avgAutoTime || 0, plan.avgAutoCost || 0, plan.avgTotalTime || 0, plan.avgTotalCost || 0, plan.avgWalkTime || 0,
-      plan.generatedAt || new Date().toISOString()
+      plan.archetypeKey || null, plan.archetypeLabel || null, plan.generatedAt || new Date().toISOString()
     ));
   }
 
@@ -913,17 +1246,19 @@ async function savePlans(request: Request, env: Env, groupId: string) {
     ));
   }
 
-  // Increment times_generated for each place in the plan slots
-  for (const slot of body.slots) {
-    const finalVenueId = (slot.venueId && !slot.venueId.startsWith('fb_') && !slot.venueId.startsWith('fallback_')) ? slot.venueId : null;
-    if (finalVenueId) {
-      statements.push(env.DB.prepare(
-        `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-         VALUES (?, 1, 0, 0, 0)
-         ON CONFLICT(place_id)
-         DO UPDATE SET times_generated = times_generated + 1`
-      ).bind(finalVenueId));
-    }
+  // Increment times_generated once per unique place across generated plan slots
+  const uniqueGeneratedVenueIds = Array.from(new Set(
+    body.slots
+      .map((s) => s.venueId)
+      .filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+  ));
+  for (const finalVenueId of uniqueGeneratedVenueIds) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
+       VALUES (?, 1, 0, 0, 0)
+       ON CONFLICT(place_id)
+       DO UPDATE SET times_generated = times_generated + 1`
+    ).bind(finalVenueId));
   }
 
   // Update group status to VOTING and open votingStatus
@@ -939,11 +1274,33 @@ async function savePlans(request: Request, env: Env, groupId: string) {
     await env.DB.batch(statements.slice(i, i + BATCH_SIZE));
   }
 
-  return json({ success: true }, { headers: corsHeaders(env) });
+  const savedPlans = body.plans.map((p) => {
+    let parsedWhy: string[] = [];
+    if (p.whyRecommended) {
+      try {
+        parsedWhy = typeof p.whyRecommended === 'string' ? JSON.parse(p.whyRecommended) : p.whyRecommended;
+      } catch {
+        parsedWhy = [];
+      }
+    }
+    return {
+      ...p,
+      whyRecommended: parsedWhy,
+      slots: body.slots.filter((s) => s.planId === p.id).sort((a, b) => a.slotOrder - b.slotOrder),
+      memberTravelMetrics: body.memberTravels.filter((m) => m.planId === p.id),
+    };
+  });
+
+  return json({ success: true, data: savedPlans }, { headers: corsHeaders(env) });
 }
 
 async function getPlans(request: Request, env: Env, groupId: string) {
-  // Query plans
+  const url = new URL(request.url);
+  const clerkId = url.searchParams.get('clerkId') || '';
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, clerkId);
+  if (auth instanceof Response) return auth;
+
+  // Query plans (strictly read-only so polling never inflates popularity metrics)
   const plansRes = await env.DB.prepare(
     `SELECT 
       id, group_id AS groupId, plan_index AS planIndex, name, tagline, meetup_zone AS meetupZone,
@@ -958,6 +1315,7 @@ async function getPlans(request: Request, env: Env, groupId: string) {
       mandatory_cost AS mandatoryCost, optional_cost_min AS optionalCostMin, optional_cost_max AS optionalCostMax,
       why_recommended AS whyRecommended, avg_auto_time AS avgAutoTime, avg_auto_cost AS avgAutoCost,
       avg_total_time AS avgTotalTime, avg_total_cost AS avgTotalCost, avg_walk_time AS avgWalkTime,
+      archetype_key AS archetypeKey, archetype_label AS archetypeLabel,
       generated_at AS generatedAt
      FROM plans
      WHERE group_id = ?
@@ -1028,28 +1386,6 @@ async function getPlans(request: Request, env: Env, groupId: string) {
     };
   });
 
-  // Increment times_viewed for all unique places being viewed
-  const uniqueVenueIds = Array.from(new Set(slots.map((s: any) => s.venueId).filter(id => id && !id.startsWith('fb_') && !id.startsWith('fallback_'))));
-  if (uniqueVenueIds.length > 0) {
-    const viewStatements = [];
-    for (const venueId of uniqueVenueIds) {
-      viewStatements.push(env.DB.prepare(
-        `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-         VALUES (?, 0, 1, 0, 0)
-         ON CONFLICT(place_id)
-         DO UPDATE SET times_viewed = times_viewed + 1`
-      ).bind(venueId));
-    }
-    try {
-      const BATCH_SIZE = 50;
-      for (let i = 0; i < viewStatements.length; i += BATCH_SIZE) {
-        await env.DB.batch(viewStatements.slice(i, i + BATCH_SIZE));
-      }
-    } catch (err) {
-      console.error('Failed to batch update times_viewed metrics:', err);
-    }
-  }
-
   return json({ success: true, data }, { headers: corsHeaders(env) });
 }
 
@@ -1112,6 +1448,19 @@ async function castVote(request: Request, env: Env, groupId: string) {
     return json({ success: false, error: { code: 'VOTE_CLOSED', message: 'Voting is closed.' } }, { status: 400, headers: corsHeaders(env) });
   }
 
+  const targetPlan = await env.DB
+    .prepare(`SELECT id FROM plans WHERE id = ? AND group_id = ?`)
+    .bind(body.planId, groupId)
+    .first();
+  if (!targetPlan) {
+    return json({ success: false, error: { code: 'NOT_FOUND', message: 'Selected plan does not belong to this group.' } }, { status: 404, headers: corsHeaders(env) });
+  }
+
+  const prevVote = await env.DB
+    .prepare(`SELECT plan_id AS planId FROM votes WHERE group_id = ? AND user_id = ?`)
+    .bind(groupId, user.id)
+    .first<{ planId: string }>();
+
   const voteId = uuid();
   const now = new Date().toISOString();
   await env.DB.prepare(
@@ -1130,30 +1479,36 @@ async function castVote(request: Request, env: Env, groupId: string) {
     updatedAt: now
   };
 
-  // Increment times_voted for each place in the plan
-  try {
-    const slotsRes = await env.DB.prepare(`SELECT venue_id FROM plan_slots WHERE plan_id = ?`).bind(body.planId).all<{ venue_id: string | null }>();
-    const voteVenueIds = (slotsRes.results || []).map(s => s.venue_id).filter(id => id && !id.startsWith('fb_') && !id.startsWith('fallback_'));
-    const voteStatements = [];
-    for (const venueId of voteVenueIds) {
-      voteStatements.push(env.DB.prepare(
+  // Only increment times_voted when a vote switches or is newly cast
+  if (prevVote?.planId !== body.planId) {
+    try {
+      const slotsRes = await env.DB.prepare(`SELECT venue_id FROM plan_slots WHERE plan_id = ?`).bind(body.planId).all<{ venue_id: string | null }>();
+      const voteVenueIds = Array.from(new Set(
+        (slotsRes.results || []).map(s => s.venue_id).filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+      ));
+      const voteStatements = voteVenueIds.map((venueId) => env.DB.prepare(
         `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
          VALUES (?, 0, 0, 1, 0)
          ON CONFLICT(place_id)
          DO UPDATE SET times_voted = times_voted + 1`
       ).bind(venueId));
+      if (voteStatements.length > 0) {
+        await env.DB.batch(voteStatements);
+      }
+    } catch (err) {
+      console.error('Failed to update times_voted metrics:', err);
     }
-    if (voteStatements.length > 0) {
-      await env.DB.batch(voteStatements);
-    }
-  } catch (err) {
-    console.error('Failed to update times_voted metrics:', err);
   }
 
   return json({ success: true, data: vote }, { headers: corsHeaders(env) });
 }
 
 async function tallyVotes(request: Request, env: Env, groupId: string) {
+  const url = new URL(request.url);
+  const clerkId = url.searchParams.get('clerkId') || '';
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, clerkId);
+  if (auth instanceof Response) return auth;
+
   const tallies = await env.DB.prepare(
     `SELECT plan_id AS planId, COUNT(id) AS count
      FROM votes
@@ -1186,64 +1541,144 @@ async function getUserVote(request: Request, env: Env, groupId: string) {
 async function closeVoting(request: Request, env: Env, groupId: string) {
   const body = await readJson<{
     clerkId: string;
-    winnerPlanId: string;
-    outingDate: string;
-    groupName: string;
-    planName: string;
-    planTagline: string;
-    venuesJson: string;
-    participantsJson: string;
-    totalCostPerHead: number;
+    winnerPlanId?: string;
+    outingDate?: string;
+    groupName?: string;
+    planName?: string;
+    planTagline?: string;
+    venuesJson?: string;
+    participantsJson?: string;
+    totalCostPerHead?: number;
     winningCategories?: string;
     winningBudgetTier?: string;
     winningActivities?: string;
   }>(request);
 
-  const user = await findUserByClerkId(env.DB, body.clerkId);
-  if (!user) {
-    return json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } }, { status: 404, headers: corsHeaders(env) });
+  const auth = await requireGroupMemberWorker(env.DB, env, groupId, body.clerkId);
+  if (auth instanceof Response) return auth;
+
+  const groupRow = await env.DB
+    .prepare(`SELECT name, status, voting_status AS votingStatus, voting_deadline AS votingDeadline, outing_date AS outingDate, winning_plan_id AS winningPlanId FROM groups WHERE id = ?`)
+    .bind(groupId)
+    .first<{ name: string; status: string; votingStatus: string; votingDeadline: string | null; outingDate: string | null; winningPlanId: string | null }>();
+  if (!groupRow || groupRow.status === 'DELETED') {
+    return json({ success: false, error: { code: 'NOT_FOUND', message: 'Group not found.' } }, { status: 404, headers: corsHeaders(env) });
+  }
+  if (groupRow.status === 'COMPLETED' && groupRow.winningPlanId) {
+    return json({ success: true, data: { winnerPlanId: groupRow.winningPlanId, alreadyCompleted: true } }, { headers: corsHeaders(env) });
+  }
+  if (groupRow.status !== 'VOTING') {
+    return json({ success: false, error: { code: 'INVALID_STATE', message: 'Voting is not currently active for this group.' } }, { status: 409, headers: corsHeaders(env) });
   }
 
-  const member = await env.DB.prepare(`SELECT role FROM group_members WHERE group_id = ? AND user_id = ?`).bind(groupId, user.id).first<{ role: string }>();
-  if (!member) {
-    return json({ success: false, error: { code: 'FORBIDDEN', message: 'You are not a member of this group.' } }, { status: 403, headers: corsHeaders(env) });
-  }
   // Admin can close anytime. Non-admin can trigger auto-lock only if deadline has passed.
-  if (member.role !== 'ADMIN') {
-    const dl = await env.DB.prepare(`SELECT voting_deadline AS d FROM groups WHERE id = ?`).bind(groupId).first<{ d: string | null }>();
-    const deadlinePassed = !!dl?.d && new Date(dl.d).getTime() <= Date.now();
+  if (auth.role !== 'ADMIN') {
+    const deadlinePassed = !!groupRow.votingDeadline && new Date(groupRow.votingDeadline).getTime() <= Date.now();
     if (!deadlinePassed) {
       return json({ success: false, error: { code: 'FORBIDDEN', message: 'Only admin can close voting before the deadline.' } }, { status: 403, headers: corsHeaders(env) });
     }
   }
 
+  // Authoritatively compute winning plan from D1 votes + score tie-breaker
+  const [plansRes, votesRes, presentRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, plan_index AS planIndex, name, tagline, budget_tier AS budgetTier,
+              total_estimated_cost_per_head AS totalCostPerHead, score
+       FROM plans WHERE group_id = ? ORDER BY score DESC, plan_index ASC`
+    ).bind(groupId).all<{
+      id: string; planIndex: number; name: string; tagline: string;
+      budgetTier: string; totalCostPerHead: number; score: number;
+    }>(),
+    env.DB.prepare(
+      `SELECT plan_id AS planId, COUNT(id) AS cnt FROM votes WHERE group_id = ? GROUP BY plan_id`
+    ).bind(groupId).all<{ planId: string; cnt: number }>(),
+    env.DB.prepare(
+      `SELECT u.id AS userId, u.name FROM group_members gm INNER JOIN users u ON u.id = gm.user_id
+       WHERE gm.group_id = ? AND gm.is_present = 1`
+    ).bind(groupId).all<{ userId: string; name: string }>(),
+  ]);
+
+  const plansList = plansRes.results || [];
+  if (plansList.length === 0) {
+    return json({ success: false, error: { code: 'NO_PLANS', message: 'No generated plans exist to close voting.' } }, { status: 400, headers: corsHeaders(env) });
+  }
+
+  const voteCounts = new Map<string, number>((votesRes.results || []).map((v) => [v.planId, Number(v.cnt)]));
+  const sortedPlans = [...plansList].sort((a, b) => {
+    const diff = (voteCounts.get(b.id) ?? 0) - (voteCounts.get(a.id) ?? 0);
+    if (diff !== 0) return diff;
+    if (b.score !== a.score) return b.score - a.score;
+    return a.planIndex - b.planIndex;
+  });
+  const winnerPlan = sortedPlans[0];
+
+  const winnerSlotsRes = await env.DB
+    .prepare(`SELECT venue_id, venue_name, name, category, arrival_time, duration_minutes, estimated_cost_per_head, note FROM plan_slots WHERE plan_id = ? ORDER BY slot_order ASC`)
+    .bind(winnerPlan.id)
+    .all<{
+      venue_id: string | null; venue_name: string | null; name: string;
+      category: string; arrival_time: string; duration_minutes: number;
+      estimated_cost_per_head: number; note: string | null;
+    }>();
+
+  const winnerSlots = winnerSlotsRes.results || [];
+  const winnerVenueIds = Array.from(new Set(
+    winnerSlots
+      .map((s) => s.venue_id)
+      .filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+  ));
+
   const historyId = uuid();
   const now = new Date().toISOString();
-
-  // Query slots to get winning place IDs
-  let winnerVenueIds: string[] = [];
-  try {
-    const winnerSlotsRes = await env.DB.prepare(`SELECT venue_id FROM plan_slots WHERE plan_id = ?`).bind(body.winnerPlanId).all<{ venue_id: string | null }>();
-    winnerVenueIds = (winnerSlotsRes.results || []).map(s => s.venue_id).filter(id => id && !id.startsWith('fb_') && !id.startsWith('fallback_')) as string[];
-  } catch (err) {
-    console.error('Failed to query winning plan slots:', err);
-  }
+  const outingDate = groupRow.outingDate || body.outingDate || now.slice(0, 10);
+  const venuesJson = winnerSlots.length > 0
+    ? JSON.stringify(winnerSlots.map((s) => ({
+        name: s.venue_name || s.name,
+        category: s.category,
+        arrivalTime: s.arrival_time,
+        durationMinutes: s.duration_minutes,
+        estimatedCostPerHead: s.estimated_cost_per_head,
+        note: s.note,
+      })))
+    : (body.venuesJson || '[]');
+  const presentParticipants = presentRes.results || [];
+  const participantsJson = presentParticipants.length > 0
+    ? JSON.stringify(presentParticipants)
+    : (body.participantsJson || '[]');
+  const winningCategories = winnerSlots.length > 0
+    ? JSON.stringify(Array.from(new Set(winnerSlots.map((s) => s.category))))
+    : (body.winningCategories || null);
+  const winningActivities = winnerSlots.length > 0
+    ? JSON.stringify(winnerSlots.map((s) => s.venue_name || s.name))
+    : (body.winningActivities || null);
 
   const closeStatements = [
     env.DB.prepare(
       `UPDATE groups 
        SET status = 'COMPLETED', voting_status = 'CLOSED', winning_plan_id = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`
-    ).bind(body.winnerPlanId, groupId),
+       WHERE id = ? AND status = 'VOTING'`
+    ).bind(winnerPlan.id, groupId),
     env.DB.prepare(
       `INSERT INTO history (
         id, group_id, plan_id, outing_date, group_name, plan_name, plan_tagline, 
         venues_json, participants_json, total_cost_per_head, winning_categories, winning_budget_tier, winning_activities, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      historyId, groupId, body.winnerPlanId, body.outingDate, body.groupName, body.planName, body.planTagline,
-      body.venuesJson, body.participantsJson, body.totalCostPerHead, body.winningCategories || null, body.winningBudgetTier || null, body.winningActivities || null, now
-    )
+      historyId,
+      groupId,
+      winnerPlan.id,
+      outingDate,
+      groupRow.name || body.groupName || 'Group Outing',
+      winnerPlan.name || body.planName || 'Winning Plan',
+      winnerPlan.tagline || body.planTagline || '',
+      venuesJson,
+      participantsJson,
+      winnerPlan.totalCostPerHead ?? body.totalCostPerHead ?? 0,
+      winningCategories,
+      winnerPlan.budgetTier || body.winningBudgetTier || null,
+      winningActivities,
+      now
+    ),
   ];
 
   for (const venueId of winnerVenueIds) {
@@ -1257,7 +1692,7 @@ async function closeVoting(request: Request, env: Env, groupId: string) {
 
   await env.DB.batch(closeStatements);
 
-  return json({ success: true }, { headers: corsHeaders(env) });
+  return json({ success: true, data: { winnerPlanId: winnerPlan.id, historyId } }, { headers: corsHeaders(env) });
 }
 
 async function setVotingDeadline(request: Request, env: Env, groupId: string) {
@@ -1346,6 +1781,36 @@ async function submitOutingFeedbackWorker(request: Request, env: Env) {
     return json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } }, { status: 404, headers: corsHeaders(env) });
   }
 
+  const historyRow = await env.DB
+    .prepare(`SELECT id, group_id AS groupId, source FROM history WHERE id = ?`)
+    .bind(body.historyId)
+    .first<{ id: string; groupId: string; source: string | null }>();
+  if (!historyRow) {
+    return json({ success: false, error: { code: 'NOT_FOUND', message: 'Outing history not found.' } }, { status: 404, headers: corsHeaders(env) });
+  }
+
+  if (historyRow.source === 'QUICK') {
+    if (historyRow.groupId !== `quickuser_${user.id}`) {
+      return json({ success: false, error: { code: 'FORBIDDEN', message: 'You cannot rate someone else’s quick outing.' } }, { status: 403, headers: corsHeaders(env) });
+    }
+  } else {
+    const member = await env.DB
+      .prepare(`SELECT id FROM group_members WHERE group_id = ? AND user_id = ?`)
+      .bind(historyRow.groupId, user.id)
+      .first();
+    if (!member) {
+      return json({ success: false, error: { code: 'FORBIDDEN', message: 'Only outing participants can submit feedback.' } }, { status: 403, headers: corsHeaders(env) });
+    }
+  }
+
+  const existingFeedbackRes = await env.DB
+    .prepare(`SELECT place_id AS placeId FROM venue_feedback WHERE history_id = ? AND user_id = ?`)
+    .bind(body.historyId, user.id)
+    .all<{ placeId: string }>();
+  const alreadyRatedPlaceIds = new Set((existingFeedbackRes.results || []).map((r) => r.placeId));
+
+  const overallRating = Math.min(5, Math.max(1, Math.round(Number(body.overallRating) || 3)));
+  const travelRating = Math.min(5, Math.max(1, Math.round(Number(body.travelRating) || 3)));
   const now = new Date().toISOString();
   const statements = [
     env.DB.prepare(
@@ -1353,18 +1818,22 @@ async function submitOutingFeedbackWorker(request: Request, env: Env) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, history_id)
        DO UPDATE SET overall_rating = excluded.overall_rating, travel_rating = excluded.travel_rating, favorite_slot_id = excluded.favorite_slot_id`
-    ).bind(uuid(), body.historyId, user.id, body.planId ?? null, body.overallRating, body.travelRating, body.favoriteSlotId ?? null, now),
+    ).bind(uuid(), body.historyId, user.id, body.planId ?? null, overallRating, travelRating, body.favoriteSlotId ?? null, now),
   ];
 
+  const seenInBatch = new Set<string>();
   for (const vr of body.venueRatings || []) {
-    if (!vr.placeId || vr.rating < 1 || vr.rating > 5) continue;
+    if (!vr.placeId || vr.rating < 1 || vr.rating > 5 || seenInBatch.has(vr.placeId)) continue;
+    seenInBatch.add(vr.placeId);
+
+    const ratingVal = Math.min(5, Math.max(1, Math.round(Number(vr.rating))));
     statements.push(env.DB.prepare(
       `INSERT INTO venue_feedback (id, history_id, user_id, place_id, rating, would_visit_again, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT DO NOTHING`
-    ).bind(uuid(), body.historyId, user.id, vr.placeId, vr.rating, vr.wouldVisitAgain ? 1 : 0, now));
+    ).bind(uuid(), body.historyId, user.id, vr.placeId, ratingVal, vr.wouldVisitAgain ? 1 : 0, now));
 
-    if (vr.rating >= 4 && !vr.placeId.startsWith('fb_') && !vr.placeId.startsWith('fallback_')) {
+    if (!alreadyRatedPlaceIds.has(vr.placeId) && ratingVal >= 4 && !vr.placeId.startsWith('fb_') && !vr.placeId.startsWith('fallback_')) {
       statements.push(env.DB.prepare(
         `UPDATE place_scores SET popularity = MIN(1.0, popularity + 0.02) WHERE place_id = ?`
       ).bind(vr.placeId));
@@ -2162,90 +2631,141 @@ async function handleAdminCuratePlace(request: Request, env: Env, placeId: strin
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 
+let zonesListMemoryCache: { expiresAt: number; zones: Array<{ name: string; centerLat: number; centerLng: number }> } | null = null;
+const ZONES_LIST_CACHE_MS = 300_000;
+
 async function getAdminPlacesWorker(request: Request, env: Env) {
-  void request;
-  if (adminPlacesMemoryCache && adminPlacesMemoryCache.expiresAt > Date.now()) {
-    return new Response(adminPlacesMemoryCache.body, {
-      headers: {
-        ...JSON_HEADERS,
-        ...corsHeaders(env),
-        'Cache-Control': 'private, max-age=30, stale-while-revalidate=60',
-      },
-    });
-  }
-  let zonesList: any[] = [];
-  try {
-    const zonesResult = await env.DB.prepare(`SELECT name, center_lat AS centerLat, center_lng AS centerLng FROM zones`).all<any>();
-    zonesList = zonesResult.results || [];
-  } catch (err) {
-    console.error('Error fetching zones in worker:', err);
-  }
+  const url = new URL(request.url);
+  const hasPageParam = url.searchParams.has('page') || url.searchParams.has('pageSize') || url.searchParams.has('q') || url.searchParams.has('category') || url.searchParams.has('visibility') || url.searchParams.has('sort');
+  const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+  const pageSize = hasPageParam
+    ? Math.max(1, Math.min(200, parseInt(url.searchParams.get('pageSize') || '50', 10) || 50))
+    : 10000;
+  const searchQ = (url.searchParams.get('q') || '').trim().toLowerCase();
+  const categoryFilter = (url.searchParams.get('category') || '').trim().toUpperCase();
+  const visibilityFilter = (url.searchParams.get('visibility') || 'ALL').trim().toUpperCase();
+  const sortField = (url.searchParams.get('sort') || 'name').trim();
 
-  function getDistance(lat1: number, lon1: number, lat2: number, lon2: number) {
-    const R = 6371; // km
-    const dLat = (lat2 - lat1) * Math.PI / 180;
-    const dLon = (lon2 - lon1) * Math.PI / 180;
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-      Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
+  let allPlaces: any[] | null = null;
+  const cachedFull = adminPlacesMemoryCache.get('__full__');
+  if (cachedFull && cachedFull.expiresAt > Date.now()) {
+    allPlaces = JSON.parse(cachedFull.body);
   }
 
-  const query = `
-    WITH category_rollup AS (
-      SELECT place_id, group_concat(category, ', ') AS categories
-      FROM place_categories
-      GROUP BY place_id
-    )
-    SELECT 
-      p.id, p.name, p.address, p.lat, p.lng, p.rating, p.review_count AS reviewCount, 
-      p.is_featured AS isFeatured, p.is_hidden AS isHidden, p.boost_factor AS boostFactor,
-      p.image_url AS imageUrl,
-      c.mandatory_cost AS mandatoryCost, c.optional_cost_min AS optionalCostMin, c.optional_cost_max AS optionalCostMax,
-      s.popularity, s.budget_friendliness AS budgetFriendliness, s.overall,
-      cr.categories
-    FROM places p
-    LEFT JOIN place_costs c ON c.place_id = p.id
-    LEFT JOIN place_scores s ON s.place_id = p.id
-    LEFT JOIN category_rollup cr ON cr.place_id = p.id
-    ORDER BY p.name COLLATE NOCASE ASC
-  `;
-  const result = await env.DB.prepare(query).all();
-
-  // Format boolean columns properly for JSON response and map nearest zone
-  const data = (result.results || []).map((r: any) => {
-    let zoneName = 'Mumbai';
-    let minD = Infinity;
-    for (const z of zonesList) {
-      if (z.centerLat && z.centerLng) {
-        const d = getDistance(r.lat, r.lng, z.centerLat, z.centerLng);
-        if (d < minD) {
-          minD = d;
-          zoneName = z.name;
-        }
+  if (!allPlaces) {
+    let zonesList: Array<{ name: string; centerLat: number; centerLng: number }> = [];
+    if (zonesListMemoryCache && zonesListMemoryCache.expiresAt > Date.now()) {
+      zonesList = zonesListMemoryCache.zones;
+    } else {
+      try {
+        const zonesResult = await env.DB.prepare(`SELECT name, center_lat AS centerLat, center_lng AS centerLng FROM zones`).all<any>();
+        zonesList = (zonesResult.results || []).filter((z: any) => z.centerLat && z.centerLng);
+        zonesListMemoryCache = { expiresAt: Date.now() + ZONES_LIST_CACHE_MS, zones: zonesList };
+      } catch (err) {
+        console.error('Error fetching zones in worker:', err);
       }
     }
 
-    return {
-      ...r,
-      zoneName,
-      isFeatured: r.isFeatured === 1 || r.isFeatured === true ? 1 : 0,
-      isHidden: r.isHidden === 1 || r.isHidden === true ? 1 : 0,
-      boostFactor: typeof r.boostFactor === 'number' ? r.boostFactor : 1.0,
-    };
-  });
+    // Mumbai cos(19 deg) ~= 0.9455 -> cos^2 ~= 0.894; avoids 200k trig calls per scan
+    const COS_LAT_SQ = 0.894;
 
-  const body = JSON.stringify({ success: true, data });
-  adminPlacesMemoryCache = { body, expiresAt: Date.now() + ADMIN_PLACES_MEMORY_CACHE_MS };
-  return new Response(body, {
-    headers: {
-      ...JSON_HEADERS,
-      ...corsHeaders(env),
-      'Cache-Control': 'private, max-age=30, stale-while-revalidate=60',
+    const query = `
+      WITH category_rollup AS (
+        SELECT place_id, group_concat(category, ', ') AS categories
+        FROM place_categories
+        GROUP BY place_id
+      )
+      SELECT 
+        p.id, p.name, p.address, p.lat, p.lng, p.rating, p.review_count AS reviewCount, 
+        p.is_featured AS isFeatured, p.is_hidden AS isHidden, p.boost_factor AS boostFactor,
+        p.image_url AS imageUrl,
+        c.mandatory_cost AS mandatoryCost, c.optional_cost_min AS optionalCostMin, c.optional_cost_max AS optionalCostMax,
+        s.popularity, s.budget_friendliness AS budgetFriendliness, s.overall,
+        cr.categories
+      FROM places p
+      LEFT JOIN place_costs c ON c.place_id = p.id
+      LEFT JOIN place_scores s ON s.place_id = p.id
+      LEFT JOIN category_rollup cr ON cr.place_id = p.id
+      ORDER BY p.name COLLATE NOCASE ASC
+    `;
+    const result = await env.DB.prepare(query).all();
+
+    allPlaces = (result.results || []).map((r: any) => {
+      let zoneName = 'Mumbai';
+      let minDistSq = Infinity;
+      for (const z of zonesList) {
+        const dLat = r.lat - z.centerLat;
+        const dLng = r.lng - z.centerLng;
+        const dSq = dLat * dLat + dLng * dLng * COS_LAT_SQ;
+        if (dSq < minDistSq) {
+          minDistSq = dSq;
+          zoneName = z.name;
+        }
+      }
+
+      return {
+        ...r,
+        zoneName,
+        isFeatured: r.isFeatured === 1 || r.isFeatured === true ? 1 : 0,
+        isHidden: r.isHidden === 1 || r.isHidden === true ? 1 : 0,
+        boostFactor: typeof r.boostFactor === 'number' ? r.boostFactor : 1.0,
+      };
+    });
+
+    adminPlacesMemoryCache.set('__full__', {
+      body: JSON.stringify(allPlaces),
+      expiresAt: Date.now() + ADMIN_PLACES_MEMORY_CACHE_MS,
+    });
+  }
+
+  let filtered = allPlaces;
+  if (searchQ) {
+    filtered = filtered.filter((p) =>
+      String(p.name || '').toLowerCase().includes(searchQ) ||
+      String(p.address || '').toLowerCase().includes(searchQ) ||
+      String(p.zoneName || '').toLowerCase().includes(searchQ)
+    );
+  }
+  if (categoryFilter && categoryFilter !== 'ALL') {
+    filtered = filtered.filter((p) =>
+      String(p.categories || '').toUpperCase().split(',').map((s) => s.trim()).includes(categoryFilter)
+    );
+  }
+  if (visibilityFilter === 'HIDDEN') {
+    filtered = filtered.filter((p) => p.isHidden === 1);
+  } else if (visibilityFilter === 'VISIBLE') {
+    filtered = filtered.filter((p) => p.isHidden === 0);
+  } else if (visibilityFilter === 'FEATURED') {
+    filtered = filtered.filter((p) => p.isFeatured === 1);
+  }
+
+  if (sortField === 'rating') {
+    filtered = [...filtered].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+  } else if (sortField === 'reviews') {
+    filtered = [...filtered].sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
+  } else if (sortField === 'overall') {
+    filtered = [...filtered].sort((a, b) => (b.overall || 0) - (a.overall || 0));
+  }
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+  const pagedData = filtered.slice(start, start + pageSize);
+
+  return json(
+    {
+      success: true,
+      data: pagedData,
+      meta: { total, page: safePage, pageSize, totalPages },
     },
-  });
+    {
+      headers: {
+        ...corsHeaders(env),
+        'Cache-Control': 'private, max-age=15, stale-while-revalidate=30',
+      },
+    }
+  );
 }
 
 async function handleAddPlace(request: Request, env: Env) {
@@ -2477,7 +2997,14 @@ export default {
       if (url.pathname === '/internal/cost-control/inflight-release' && request.method === 'POST') return handleInflightRelease(request, env);
       if (url.pathname === '/internal/cost-control/cost-record' && request.method === 'POST') return handleCostRecord(request, env);
       if (url.pathname === '/internal/cost-control/rollup-bump' && request.method === 'POST') return handleRollupBump(request, env);
+      if (url.pathname === '/internal/cost-control/rollup-bump-batch' && request.method === 'POST') return handleRollupBumpBatch(request, env);
       if (url.pathname === '/internal/cost-control/usage-summary' && request.method === 'GET') return handleUsageSummary(request, env);
+
+      if (url.pathname === '/internal/users/sync' && request.method === 'POST') return syncUserWebhookWorker(request, env);
+      const userDeleteMatch = url.pathname.match(/^\/internal\/users\/([^/]+)$/);
+      if (userDeleteMatch && request.method === 'DELETE') {
+        return deleteUserWebhookWorker(request, env, decodeURIComponent(userDeleteMatch[1]));
+      }
 
       // Places catalog reads for the Next.js planner (avoids bundling local.db).
       if (url.pathname === '/internal/places/by-zone' && request.method === 'POST') return handlePlacesByZone(request, env);
@@ -2518,12 +3045,22 @@ export default {
       if (url.pathname === '/internal/feedback/outing' && request.method === 'POST') return submitOutingFeedbackWorker(request, env);
       if (url.pathname === '/internal/quick-plan/save' && request.method === 'POST') return saveQuickPlanWorker(request, env);
 
+      const groupMemberMatch = url.pathname.match(/^\/groups\/([^/]+)\/members\/([^/]+)$/);
+      if (groupMemberMatch && request.method === 'DELETE') {
+        return removeMemberWorker(request, env, groupMemberMatch[1], groupMemberMatch[2]);
+      }
+
       const groupMatch = url.pathname.match(/^\/groups\/([^/]+)(?:\/([^/]+))?$/);
       if (groupMatch) {
         const groupId = groupMatch[1];
         const action = groupMatch[2];
 
         if (!action && request.method === 'GET') return getGroupDetails(request, env, groupId);
+        if (!action && request.method === 'PATCH') return updateGroupWorker(request, env, groupId);
+        if (!action && request.method === 'DELETE') return deleteGroupWorker(request, env, groupId);
+        if (action === 'archive' && request.method === 'PATCH') return archiveGroupWorker(request, env, groupId);
+        if (action === 'leave' && request.method === 'POST') return leaveGroupWorker(request, env, groupId);
+        if (action === 'transfer-ownership' && request.method === 'POST') return transferOwnershipWorker(request, env, groupId);
         if (action === 'presence' && request.method === 'PATCH') return updateMemberPresence(request, env, groupId);
         if (action === 'start-details' && request.method === 'PATCH') return startDetailsCollection(request, env, groupId);
         if (action === 'budget' && request.method === 'POST') return submitBudget(request, env, groupId);
@@ -2543,9 +3080,9 @@ export default {
         { status: 404, headers: corsHeaders(env) }
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unexpected Worker error.';
+      console.error('Worker unhandled error:', err);
       return json(
-        { success: false, error: { code: 'INTERNAL_ERROR', message } },
+        { success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal server error.' } },
         { status: 500, headers: corsHeaders(env) }
       );
     }
@@ -2553,8 +3090,21 @@ export default {
 
   async scheduled(event: { cron: string }, env: Env, ctx: any) {
     void ctx;
-    void env;
-    console.log(`Scheduled worker triggered with cron: ${event.cron} - background DB queries disabled.`);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const nowIso = new Date().toISOString();
+    const todayMumbai = mumbaiDateString();
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM rate_limit_windows WHERE (window_start_unix + window_size_sec) < ?`).bind(nowSec),
+        env.DB.prepare(`DELETE FROM inflight_requests WHERE expires_at_unix < ?`).bind(nowSec),
+        env.DB.prepare(`DELETE FROM itinerary_cache WHERE expires_at < ?`).bind(nowIso),
+        env.DB.prepare(`UPDATE experiences SET is_active = 0 WHERE end_date < ? AND is_active = 1`).bind(todayMumbai),
+      ]);
+      clearAdminPlacesMemoryCache();
+      console.log(`[WORKER CRON ${event.cron}] Pruned expired rate limits, locks, cache, and past events.`);
+    } catch (err) {
+      console.error(`[WORKER CRON ${event.cron}] Cleanup failed:`, err);
+    }
   }
 };
 
@@ -3008,28 +3558,49 @@ async function handlePlacesByZone(request: Request, env: Env) {
 
   const rs = await env.DB
     .prepare(
-      `SELECT
-         p.id, p.name, p.address, p.lat, p.lng, p.rating, p.review_count AS reviewCount,
-         pc.category,
-         pcost.mandatory_cost AS mandatoryCost, pcost.optional_cost_min AS optionalCostMin, pcost.optional_cost_max AS optionalCostMax,
-         p.last_verified AS lastVerified, p.is_featured AS isFeatured, p.is_hidden AS isHidden,
-         p.boost_factor AS boostFactor, p.first_seen AS firstSeen, p.image_url AS imageUrl,
-         p.source_url AS sourceUrl,
-         p.opening_hours_json AS openingHoursJson,
-         ps.popularity, ps.budget_friendliness AS budgetFriendliness, ps.conversation,
-         ps.group_suitability AS groupSuitability, ps.date_suitability AS dateSuitability,
-         ps.friends_suitability AS friendsSuitability, ps.family_suitability AS familySuitability,
-         ps.weather_suitability AS weatherSuitability, ps.uniqueness,
-         ps.experience_score AS experienceScore, ps.overall AS overallScore
-       FROM places p
-       INNER JOIN place_categories pc ON pc.place_id = p.id
-       INNER JOIN place_costs pcost ON pcost.place_id = p.id
-       LEFT JOIN place_scores ps ON ps.place_id = p.id
-       WHERE p.is_hidden = 0
-         AND COALESCE(p.business_status, 'OPERATIONAL') = 'OPERATIONAL'
-         AND p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?
-       ORDER BY COALESCE(ps.overall, 0) DESC, COALESCE(p.review_count, 0) DESC
-       LIMIT 400`
+      `WITH top_places AS (
+         SELECT
+           p.id, p.name, p.address, p.lat, p.lng, p.rating, p.review_count AS reviewCount,
+           p.last_verified AS lastVerified, p.is_featured AS isFeatured, p.is_hidden AS isHidden,
+           p.boost_factor AS boostFactor, p.first_seen AS firstSeen, p.image_url AS imageUrl,
+           p.source_url AS sourceUrl, p.opening_hours_json AS openingHoursJson,
+           pcost.mandatory_cost AS mandatoryCost, pcost.optional_cost_min AS optionalCostMin, pcost.optional_cost_max AS optionalCostMax,
+           ps.popularity, ps.budget_friendliness AS budgetFriendliness, ps.conversation,
+           ps.group_suitability AS groupSuitability, ps.date_suitability AS dateSuitability,
+           ps.friends_suitability AS friendsSuitability, ps.family_suitability AS familySuitability,
+           ps.weather_suitability AS weatherSuitability, ps.uniqueness,
+           ps.experience_score AS experienceScore, ps.overall AS overallScore,
+           COALESCE(rm.times_generated, 0) AS timesGenerated,
+           COALESCE(rm.times_viewed, 0) AS timesViewed,
+           COALESCE(rm.times_voted, 0) AS timesVoted,
+           COALESCE(rm.times_won, 0) AS timesWon
+         FROM places p
+         INNER JOIN place_costs pcost ON pcost.place_id = p.id
+         LEFT JOIN place_scores ps ON ps.place_id = p.id
+         LEFT JOIN ranking_metrics rm ON rm.place_id = p.id
+         WHERE p.is_hidden = 0
+           AND COALESCE(p.business_status, 'OPERATIONAL') = 'OPERATIONAL'
+           AND p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?
+         ORDER BY (
+           COALESCE(ps.overall, 0)
+           + CASE WHEN p.is_featured = 1 THEN 0.25 ELSE 0 END
+           + MIN(0.15, COALESCE(rm.times_won, 0) * 0.03)
+         ) DESC,
+         COALESCE(p.review_count, 0) DESC
+         LIMIT 300
+       )
+       SELECT
+         tp.*,
+         COALESCE(
+           (SELECT pc.category FROM place_categories pc
+            WHERE pc.place_id = tp.id
+              AND pc.category NOT IN ('QUIET_CAFE', 'QUICK_BITE', 'DATE_NIGHT', 'LATE_NIGHT', 'BUDGET_FRIENDLY', 'GROUP_FRIENDLY')
+            ORDER BY pc.id LIMIT 1),
+           (SELECT pc2.category FROM place_categories pc2 WHERE pc2.place_id = tp.id ORDER BY pc2.id LIMIT 1),
+           'CAFE'
+         ) AS category,
+         (SELECT group_concat(pc3.category, ',') FROM place_categories pc3 WHERE pc3.place_id = tp.id) AS categories
+       FROM top_places tp`
     )
     .bind(lat - latDiff, lat + latDiff, lng - lngDiff, lng + lngDiff)
     .all<any>();
@@ -3177,48 +3748,68 @@ interface RateCheckSubject { kind: 'USER' | 'GROUP' | 'IP'; id: string; windows:
 async function handleRateCheck(request: Request, env: Env) {
   const body = await readJson<{ operation: string; subjects: RateCheckSubject[] }>(request);
   const nowSec = Math.floor(Date.now() / 1000);
+  const checks: Array<{
+    kind: 'USER' | 'GROUP' | 'IP';
+    id: string;
+    w: RateCheckWindow;
+    start: number;
+    rowId: string;
+  }> = [];
+
   for (const subject of body.subjects) {
     if (!subject.id) continue;
     for (const w of subject.windows) {
       const start = nowSec - (nowSec % w.sizeSec);
       const rowId = `${subject.kind}:${subject.id}:${body.operation}:${w.sizeSec}:${start}`;
-      await env.DB
-        .prepare(
-          `INSERT INTO rate_limit_windows (id, subject_kind, subject_id, operation, window_start_unix, window_size_sec, count)
-           VALUES (?, ?, ?, ?, ?, ?, 1)
-           ON CONFLICT(subject_kind, subject_id, operation, window_start_unix, window_size_sec)
-           DO UPDATE SET count = count + 1`
-        )
-        .bind(rowId, subject.kind, subject.id, body.operation, start, w.sizeSec)
-        .run()
-        .catch(() => {});
-      const row = await env.DB
-        .prepare(
-          `SELECT count FROM rate_limit_windows
-           WHERE subject_kind = ? AND subject_id = ? AND operation = ? AND window_start_unix = ? AND window_size_sec = ?`
-        )
-        .bind(subject.kind, subject.id, body.operation, start, w.sizeSec)
-        .first<{ count: number }>();
-      const current = row?.count ?? 1;
-      if (current > w.max) {
-        return json(
-          {
-            success: true,
-            data: {
-              allowed: false,
-              hit: {
-                subjectKind: subject.kind,
-                subjectId: subject.id,
-                windowSizeSec: w.sizeSec,
-                max: w.max,
-                current,
-                retryAfterSec: Math.max(1, (start + w.sizeSec) - nowSec),
-              },
+      checks.push({ kind: subject.kind, id: subject.id, w, start, rowId });
+    }
+  }
+
+  if (checks.length === 0) {
+    return json({ success: true, data: { allowed: true } }, { headers: corsHeaders(env) });
+  }
+
+  const upsertStmts = checks.map((c) =>
+    env.DB
+      .prepare(
+        `INSERT INTO rate_limit_windows (id, subject_kind, subject_id, operation, window_start_unix, window_size_sec, count)
+         VALUES (?, ?, ?, ?, ?, ?, 1)
+         ON CONFLICT(subject_kind, subject_id, operation, window_start_unix, window_size_sec)
+         DO UPDATE SET count = count + 1`
+      )
+      .bind(c.rowId, c.kind, c.id, body.operation, c.start, c.w.sizeSec)
+  );
+  const selectStmts = checks.map((c) =>
+    env.DB
+      .prepare(
+        `SELECT count FROM rate_limit_windows
+         WHERE subject_kind = ? AND subject_id = ? AND operation = ? AND window_start_unix = ? AND window_size_sec = ?`
+      )
+      .bind(c.kind, c.id, body.operation, c.start, c.w.sizeSec)
+  );
+
+  const batchResults = (await env.DB.batch([...upsertStmts, ...selectStmts])) as Array<{ results?: Array<{ count: number }> }>;
+  for (let i = 0; i < checks.length; i++) {
+    const c = checks[i];
+    const current = Number(batchResults[checks.length + i]?.results?.[0]?.count ?? 1);
+    if (current > c.w.max) {
+      return json(
+        {
+          success: true,
+          data: {
+            allowed: false,
+            hit: {
+              subjectKind: c.kind,
+              subjectId: c.id,
+              windowSizeSec: c.w.sizeSec,
+              max: c.w.max,
+              current,
+              retryAfterSec: Math.max(1, (c.start + c.w.sizeSec) - nowSec),
             },
           },
-          { headers: corsHeaders(env) }
-        );
-      }
+        },
+        { headers: corsHeaders(env) }
+      );
     }
   }
   return json({ success: true, data: { allowed: true } }, { headers: corsHeaders(env) });
@@ -3242,7 +3833,7 @@ async function handleInflightAcquire(request: Request, env: Env) {
       .first<{ expiresAtUnix: number }>();
     if (!row || row.expiresAtUnix < nowSec) {
       await env.DB.prepare(`DELETE FROM inflight_requests WHERE key = ?`).bind(body.key).run().catch(() => {});
-      // Retry once.
+      // Retry once, failing closed on conflict.
       try {
         await env.DB
           .prepare(`INSERT INTO inflight_requests (key, operation, subject_id, expires_at_unix) VALUES (?, ?, ?, ?)`)
@@ -3250,7 +3841,7 @@ async function handleInflightAcquire(request: Request, env: Env) {
           .run();
         return json({ success: true, data: { acquired: true } }, { headers: corsHeaders(env) });
       } catch {
-        return json({ success: true, data: { acquired: true } }, { headers: corsHeaders(env) });
+        return json({ success: true, data: { acquired: false } }, { headers: corsHeaders(env) });
       }
     }
     return json({ success: true, data: { acquired: false } }, { headers: corsHeaders(env) });
@@ -3338,6 +3929,58 @@ async function handleRollupBump(request: Request, env: Env) {
     )
     .run()
     .catch(() => {});
+  return json({ success: true }, { headers: corsHeaders(env) });
+}
+
+async function handleRollupBumpBatch(request: Request, env: Env) {
+  const body = await readJson<{
+    bumps: Array<{
+      subjectKind: 'GLOBAL' | 'USER' | 'GROUP';
+      subjectId: string;
+      plansGenerated?: number;
+      cacheHits?: number;
+      cacheMisses?: number;
+      aiCalls?: number;
+      externalCalls?: number;
+      costCents?: number;
+      timeSavedMs?: number;
+    }>;
+  }>(request);
+  const bumps = Array.isArray(body.bumps) ? body.bumps : [];
+  if (bumps.length === 0) {
+    return json({ success: true }, { headers: corsHeaders(env) });
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  const statements = bumps.map((b) =>
+    env.DB
+      .prepare(
+        `INSERT INTO usage_daily_rollup
+         (id, day_utc, subject_kind, subject_id, plans_generated, cache_hits, cache_misses, ai_calls, external_calls, cost_cents, time_saved_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(day_utc, subject_kind, subject_id) DO UPDATE SET
+           plans_generated = plans_generated + excluded.plans_generated,
+           cache_hits = cache_hits + excluded.cache_hits,
+           cache_misses = cache_misses + excluded.cache_misses,
+           ai_calls = ai_calls + excluded.ai_calls,
+           external_calls = external_calls + excluded.external_calls,
+           cost_cents = cost_cents + excluded.cost_cents,
+           time_saved_ms = time_saved_ms + excluded.time_saved_ms`
+      )
+      .bind(
+        `${day}:${b.subjectKind}:${b.subjectId}`,
+        day,
+        b.subjectKind,
+        b.subjectId,
+        b.plansGenerated ?? 0,
+        b.cacheHits ?? 0,
+        b.cacheMisses ?? 0,
+        b.aiCalls ?? 0,
+        b.externalCalls ?? 0,
+        b.costCents ?? 0,
+        b.timeSavedMs ?? 0
+      )
+  );
+  await env.DB.batch(statements).catch(() => {});
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 

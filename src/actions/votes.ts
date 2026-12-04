@@ -27,15 +27,15 @@ export async function createVote(rawInput: unknown): ActionResponse<any> {
         },
       });
       
-      // Check if all members have voted to automatically finalize voting
+      // Check if all present members have voted to automatically finalize voting
       const { getGroupDetailsAction } = await import('@/actions/groups');
       const detailsRes = await getGroupDetailsAction(groupId);
       if (detailsRes.success) {
-        const { members } = detailsRes.data;
+        const presentMembers = (detailsRes.data.members || []).filter((m: any) => (m.isPresent ?? 1) === 1);
         const votesRes = await countVotes(groupId);
         if (votesRes.success) {
           const totalVotes = votesRes.data.reduce((sum: number, t: any) => sum + t.count, 0);
-          if (totalVotes >= members.length) {
+          if (presentMembers.length > 0 && totalVotes >= presentMembers.length) {
             await closeVoting(groupId);
           }
         }
@@ -67,7 +67,8 @@ export async function updateVote(rawInput: unknown): ActionResponse<any> {
 export async function countVotes(groupId: string): ActionResponse<any> {
   try {
     if (isHangoutApiConfigured()) {
-      const response = await hangoutApi<any>(`/groups/${groupId}/votes`);
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}/votes?clerkId=${encodeURIComponent(user.clerkId)}`);
       if (!response.success) {
         throw new Error(response.error?.message || 'Failed to count votes from D1');
       }
@@ -89,57 +90,11 @@ export async function countVotes(groupId: string): ActionResponse<any> {
 export async function closeVoting(groupId: string): ActionResponse<{ success: boolean }> {
   try {
     if (isHangoutApiConfigured()) {
-      const { getGroupDetailsAction } = await import('@/actions/groups');
-      const detailsRes = await getGroupDetailsAction(groupId);
-      if (!detailsRes.success) {
-        throw new Error(detailsRes.error?.message || 'Failed to fetch group details');
-      }
-
-      const { members } = detailsRes.data;
-      const { getPlansForGroupAction } = await import('@/actions/planner');
-      const plansRes = await getPlansForGroupAction(groupId);
-      if (!plansRes.success) {
-        throw new Error(plansRes.error?.message || 'Failed to fetch group plans');
-      }
-
-      // Local tie breaking winner determination in Next.js
-      const { votingService } = await import('@/lib/services/voting.service');
-      const winnerPlanId = await votingService.determineWinner(groupId, members);
-      if (!winnerPlanId) {
-        throw new Error('Could not determine a winning plan');
-      }
-
-      const winnerPlan = plansRes.data.find((p: any) => p.id === winnerPlanId);
-      if (!winnerPlan) {
-        throw new Error('Winning plan details not found');
-      }
-
       const user = await getCurrentApiUser();
-      const participants = members.map((m: any) => ({ userId: m.userId, name: m.name, email: m.email }));
-
+      // Worker computes authoritative winner & tie-breaker directly in D1
       const response = await hangoutApi<any>(`/groups/${groupId}/close-voting`, {
         method: 'PATCH',
-        body: {
-          clerkId: user.clerkId,
-          winnerPlanId,
-          outingDate: detailsRes.data.group.outingDate || new Date().toISOString().split('T')[0],
-          groupName: detailsRes.data.group.name,
-          planName: winnerPlan.name,
-          planTagline: winnerPlan.tagline,
-          venuesJson: JSON.stringify(winnerPlan.slots.map((s: any) => ({
-            name: s.name,
-            category: s.category,
-            arrivalTime: s.arrivalTime,
-            durationMinutes: s.durationMinutes,
-            estimatedCostPerHead: s.estimatedCostPerHead,
-            note: s.note,
-          }))),
-          participantsJson: JSON.stringify(participants),
-          totalCostPerHead: winnerPlan.totalEstimatedCostPerHead,
-          winningCategories: JSON.stringify(winnerPlan.slots.map((s: any) => s.category)),
-          winningBudgetTier: winnerPlan.budgetTier,
-          winningActivities: JSON.stringify(winnerPlan.slots.map((s: any) => s.name)),
-        },
+        body: { clerkId: user.clerkId },
       });
 
       if (!response.success) {
@@ -148,6 +103,7 @@ export async function closeVoting(groupId: string): ActionResponse<{ success: bo
 
       revalidatePath(`/groups/${groupId}`);
       revalidatePath(`/planner/${groupId}`);
+      revalidatePath('/history');
       return apiResponse.success({ success: true });
     }
 

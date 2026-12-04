@@ -6,7 +6,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Loader2, Search, ArrowUpDown, RefreshCw, SlidersHorizontal, MapPin, Star, IndianRupee, Eye, EyeOff, Plus, Edit, Trash2 } from 'lucide-react';
-import { getAdminPlaces, curatePlaceAction, addPlaceAction, updatePlaceAction, deletePlaceAction } from '@/actions/admin';
+import { getAdminPlacesPaginated, curatePlaceAction, addPlaceAction, updatePlaceAction, deletePlaceAction } from '@/actions/admin';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 
@@ -53,8 +53,14 @@ const initialFormValues = {
 
 export default function AdminPlacesPage() {
   const [places, setPlaces] = useState<PlaceData[]>([]);
+  const [totalPlaces, setTotalPlaces] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const pageSize = 50;
+  const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED'>('ALL');
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
@@ -178,12 +184,23 @@ export default function AdminPlacesPage() {
     }
   };
 
-  const fetchPlaces = async () => {
+  const fetchPlaces = async (targetPage = page) => {
     setLoading(true);
     try {
-      const res = await getAdminPlaces();
+      const apiSort = sortField === 'mandatoryCost' ? 'name' : sortField;
+      const res = await getAdminPlacesPaginated({
+        page: targetPage,
+        pageSize,
+        q: debouncedSearch,
+        category: selectedCategory,
+        visibility: visibilityFilter,
+        sort: apiSort,
+      });
       if (res.success) {
-        setPlaces(res.data);
+        setPlaces(res.data.items);
+        setTotalPlaces(res.data.total);
+        setTotalPages(res.data.totalPages);
+        setPage(res.data.page);
       } else {
         toast.error(res.error.message || 'Failed to fetch places from database.');
       }
@@ -233,8 +250,16 @@ export default function AdminPlacesPage() {
   };
 
   useEffect(() => {
-    fetchPlaces();
-  }, []);
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    fetchPlaces(page);
+  }, [page, debouncedSearch, selectedCategory, visibilityFilter, sortField]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -245,43 +270,14 @@ export default function AdminPlacesPage() {
     }
   };
 
-  // Get unique categories from all places
-  const allCategories = React.useMemo(() => {
-    const cats = new Set<string>();
-    places.forEach((p) => {
-      if (p.categories) {
-        p.categories.split(',').forEach((c) => {
-          const trimmed = c.trim().toUpperCase();
-          if (trimmed) cats.add(trimmed);
-        });
-      }
-    });
-    return ['ALL', ...Array.from(cats)];
-  }, [places]);
+  const allCategories = [
+    'ALL', 'CAFE', 'RESTAURANT', 'DESSERT', 'ARCADE', 'BOWLING', 'ESCAPE_ROOM',
+    'MUSEUM', 'ART_GALLERY', 'PARK', 'MALL', 'MOVIE', 'SPORTS', 'WORKSHOP', 'POTTERY', 'COMEDY', 'LIVE_MUSIC'
+  ];
 
-  // Filter & Sort places
+  // Local directional toggle within current page for mandatoryCost & sortOrder
   const filteredAndSortedPlaces = React.useMemo(() => {
-    let result = [...places];
-
-    // Search term filter
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      result = result.filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.address?.toLowerCase().includes(term) ||
-          p.categories?.toLowerCase().includes(term)
-      );
-    }
-
-    // Category filter
-    if (selectedCategory !== 'ALL') {
-      result = result.filter((p) =>
-        p.categories?.toUpperCase().includes(selectedCategory)
-      );
-    }
-
-    // Sort
+    const result = [...places];
     result.sort((a, b) => {
       let comparison = 0;
       if (sortField === 'name') {
@@ -293,12 +289,10 @@ export default function AdminPlacesPage() {
       } else if (sortField === 'overall') {
         comparison = (a.overall || 0) - (b.overall || 0);
       }
-
       return sortOrder === 'asc' ? comparison : -comparison;
     });
-
     return result;
-  }, [places, searchTerm, selectedCategory, sortField, sortOrder]);
+  }, [places, sortField, sortOrder]);
 
   return (
     <PageContainer
@@ -331,7 +325,7 @@ export default function AdminPlacesPage() {
                   <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-500" />
                   <select
                     value={selectedCategory}
-                    onChange={(e) => setSelectedCategory(e.target.value)}
+                    onChange={(e) => { setSelectedCategory(e.target.value); setPage(1); }}
                     className="bg-transparent text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-350 outline-none cursor-pointer"
                   >
                     {allCategories.map((cat) => (
@@ -342,9 +336,23 @@ export default function AdminPlacesPage() {
                   </select>
                 </div>
 
+                {/* Visibility Filter */}
+                <div className="flex items-center gap-1.5 bg-stone-950 border border-stone-850 px-3 py-1.5 rounded-[8px]">
+                  <select
+                    value={visibilityFilter}
+                    onChange={(e) => { setVisibilityFilter(e.target.value as any); setPage(1); }}
+                    className="bg-transparent text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-350 outline-none cursor-pointer"
+                  >
+                    <option value="ALL" className="bg-stone-950 text-white">all</option>
+                    <option value="VISIBLE" className="bg-stone-950 text-white">visible</option>
+                    <option value="HIDDEN" className="bg-stone-950 text-white">hidden</option>
+                    <option value="FEATURED" className="bg-stone-950 text-white">featured</option>
+                  </select>
+                </div>
+
                 {/* Total Count */}
                 <span className="text-[10px] font-mono uppercase tracking-widest text-neutral-500 px-3 py-2 bg-stone-900/40 rounded-[8px] border border-stone-900">
-                  Total: {filteredAndSortedPlaces.length} / {places.length}
+                  Page {page}/{totalPages} • Total {totalPlaces}
                 </span>
 
                 {/* Add Place button */}
@@ -363,7 +371,7 @@ export default function AdminPlacesPage() {
 
                 {/* Refresh button */}
                 <Button
-                  onClick={fetchPlaces}
+                  onClick={() => fetchPlaces(page)}
                   variant="outline"
                   size="sm"
                   disabled={loading}
@@ -458,7 +466,7 @@ export default function AdminPlacesPage() {
                                 decoding="async"
                                 width={32}
                                 height={32}
-                                className="h-8 w-8 object-cover rounded-[6px] border border-stone-855 bg-stone-900 flex-shrink-0"
+                                className="h-8 w-8 object-cover rounded-[6px] border border-stone-850 bg-stone-900 flex-shrink-0"
                               />
                             ) : (
                               <div className="h-8 w-8 rounded-[6px] border border-dashed border-stone-800 bg-stone-950 flex items-center justify-center text-[8px] font-mono text-neutral-600 flex-shrink-0">
@@ -608,6 +616,31 @@ export default function AdminPlacesPage() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between px-4 py-3 border-t border-stone-900/60 bg-stone-950/60 font-mono text-[10px] uppercase tracking-wider">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="border-stone-850 bg-stone-950 text-neutral-300"
+                >
+                  Previous
+                </Button>
+                <span className="text-neutral-400">
+                  Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalPlaces)} of {totalPlaces}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="border-stone-850 bg-stone-950 text-neutral-300"
+                >
+                  Next
+                </Button>
               </div>
             )}
           </CardContent>

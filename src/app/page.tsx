@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import dynamic from 'next/dynamic';
 
 const Map = dynamic(() => import('@/components/Map'), {
@@ -22,18 +23,30 @@ import {
   Navigation,
   Phone,
   MapPin,
-  Sparkles,
-  Activity,
+  ShieldCheck,
+  Train,
+  Layers,
+  ArrowUpRight,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 
-// ── 1. Scroll Progress Bar (Top of Viewport) ──
-// ── 2. Scroll Reveal Component (IntersectionObserver) ──
-function ScrollReveal({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+// ── 1. Fast GPU Scroll Reveal Component ──
+function ScrollReveal({
+  children,
+  className = '',
+  delayMs = 0,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  delayMs?: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -41,170 +54,414 @@ function ScrollReveal({ children, className = '' }: { children: React.ReactNode;
           observer.unobserve(entry.target);
         }
       },
-      { threshold: 0.1, rootMargin: '0px 0px -50px 0px' }
+      { threshold: 0.08, rootMargin: '0px 0px -36px 0px' }
     );
-    if (ref.current) {
-      observer.observe(ref.current);
-    }
+    observer.observe(node);
     return () => observer.disconnect();
   }, []);
 
   return (
     <div
       ref={ref}
-      className={`transition-all duration-1000 ease-out transform ${isVisible ? 'translate-y-0 opacity-100' : 'translate-y-12 opacity-0'
-        } ${className}`}
+      style={delayMs ? { transitionDelay: `${delayMs}ms` } : undefined}
+      className={`transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
+        isVisible ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0'
+      } ${className}`}
     >
       {children}
     </div>
   );
 }
 
-// ── 3. Cursor-Glow Card (Bento Cards) ──
-interface GlowCardProps {
-  children: React.ReactNode;
-  className?: string;
-  glowColor?: string;
-}
+// ── 2. Interactive Mumbai Midpoint Simulation Card (Matches Hero Console) ──
+const MIDPOINT_CORRIDORS = [
+  {
+    id: 'bandra',
+    label: 'Bandra West',
+    zone: 'WESTERN CORRIDOR',
+    fairness: '94%',
+    avgEta: '21 min',
+    spread: '9 min delta',
+    origins: [
+      { num: '01', area: 'Andheri West', eta: '22m rail' },
+      { num: '02', area: 'Dadar', eta: '15m rail' },
+      { num: '03', area: 'Lower Parel', eta: '24m road' },
+    ],
+  },
+  {
+    id: 'lower-parel',
+    label: 'Lower Parel',
+    zone: 'CENTRAL INTERCHANGE',
+    fairness: '92%',
+    avgEta: '24 min',
+    spread: '10 min delta',
+    origins: [
+      { num: '01', area: 'Colaba', eta: '20m road' },
+      { num: '02', area: 'Bandra', eta: '22m rail' },
+      { num: '03', area: 'Chembur', eta: '29m rail' },
+    ],
+  },
+  {
+    id: 'thane-vashi',
+    label: 'Ghatkopar · Powai',
+    zone: 'EAST-THANE AXIS',
+    fairness: '91%',
+    avgEta: '26 min',
+    spread: '11 min delta',
+    origins: [
+      { num: '01', area: 'Thane West', eta: '23m rail' },
+      { num: '02', area: 'Vashi', eta: '31m rail' },
+      { num: '03', area: 'Andheri East', eta: '24m metro' },
+    ],
+  },
+];
 
-function GlowCard({ children, className = '', glowColor = 'rgba(220, 20, 60, 0.12)' }: GlowCardProps) {
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState({ x: 0, y: 0 });
-  const [isHovered, setIsHovered] = useState(false);
+const CURATED_INDEX_PREVIEW = [
+  {
+    num: '01',
+    name: '145 Bandra',
+    meta: 'Pali Hill · Bandra West',
+    tag: 'CAFE & NIGHTLIFE',
+    image: '/images/venues/GOOGLE_ChIJ79f2HxXJ5zsRDG_Wh5odPUA.jpg',
+  },
+  {
+    num: '02',
+    name: 'Doolally Taproom',
+    meta: 'Andheri West · Link Road',
+    tag: 'CRAFT & GAMES',
+    image: '/images/venues/curated_doolally_andheri.jpg',
+  },
+  {
+    num: '03',
+    name: 'Sea Lounge',
+    meta: 'Apollo Bunder · Colaba',
+    tag: 'HERITAGE LOUNGE',
+    image: '/images/venues/GOOGLE_ChIJG0ZGxsDR5zsR24ossyI9Fh4.jpg',
+  },
+  {
+    num: '04',
+    name: 'Leopold Cafe',
+    meta: 'Colaba Causeway · Fort',
+    tag: 'CLASSIC MEETUP',
+    image: '/images/venues/GOOGLE_ChIJqSNr-8DR5zsRosXwmBExzRw.jpg',
+  },
+];
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!cardRef.current) return;
-    const rect = cardRef.current.getBoundingClientRect();
-    setCoords({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    });
-  };
+function InteractiveMidpointConsole() {
+  const [corridorId, setCorridorId] = useState<string>('bandra');
+  const activeCorridor =
+    MIDPOINT_CORRIDORS.find((item) => item.id === corridorId) ?? MIDPOINT_CORRIDORS[0];
 
   return (
-    <div
-      ref={cardRef}
-      onMouseMove={handleMouseMove}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      className={`relative overflow-hidden bg-stone-950/80 border border-stone-900/60 p-8 flex flex-col justify-between transition-all duration-300 rounded-[12px] group hover:border-stone-800 ${className}`}
-    >
-      {isHovered && (
-        <div
-          className="absolute pointer-events-none transition-opacity duration-300 opacity-100 mix-blend-screen"
-          style={{
-            width: '280px',
-            height: '280px',
-            background: `radial-gradient(circle, ${glowColor} 0%, transparent 70%)`,
-            left: `${coords.x - 140}px`,
-            top: `${coords.y - 140}px`,
-          }}
-        />
-      )}
-      <div className="relative z-10 w-full h-full flex flex-col justify-between">
-        {children}
+    <div className="bg-stone-950/85 border border-stone-800/80 backdrop-blur-md rounded-[12px] p-6 sm:p-8 flex flex-col justify-between gap-6 shadow-[0_20px_50px_rgba(0,0,0,0.55)] h-full">
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-2 h-2 rounded-full bg-[#DC143C] animate-pulse shadow-[0_0_8px_#DC143C]" />
+            <span className="font-mono text-[9px] text-[#DC143C] tracking-[0.25em] uppercase font-bold">
+              MIDPOINT CONSOLE // LIVE GEOMETRY
+            </span>
+          </div>
+          <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest">
+            MMR TRANSIT BALANCED
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          <h3 className="font-campus text-xl sm:text-2xl font-bold text-white uppercase tracking-wide">
+            Centroid Transit Sync
+          </h3>
+          <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed max-w-xl">
+            Stop defaulting to one friend&apos;s neighborhood. Select sample start pins across Mumbai,
+            Navi Mumbai, or Thane to balance rail and road commute spread.
+          </p>
+        </div>
+
+        {/* Corridor selector matching Hero pill rhythm */}
+        <div className="flex flex-wrap gap-2">
+          {MIDPOINT_CORRIDORS.map((corridor) => {
+            const selected = corridor.id === corridorId;
+            return (
+              <button
+                key={corridor.id}
+                type="button"
+                onClick={() => setCorridorId(corridor.id)}
+                className={`px-3.5 py-2 rounded-[8px] font-mono text-[10px] tracking-[0.16em] uppercase transition-all duration-200 cursor-pointer border ${
+                  selected
+                    ? 'bg-stone-900 text-white border-[#DC143C]/60 shadow-[0_0_16px_rgba(220,20,60,0.2)]'
+                    : 'bg-[#0D0A08]/80 text-neutral-400 border-stone-850 hover:text-white hover:border-stone-700'
+                }`}
+              >
+                {corridor.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Embedded HUD Console Window */}
+        <div className="bg-[#0D0A08]/95 border border-stone-850 rounded-[12px] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800/70 pb-3">
+            <div className="flex items-center gap-2.5">
+              <Target className="w-4 h-4 text-[#DC143C]" />
+              <span className="font-campus text-sm font-bold text-white uppercase tracking-wider">
+                {activeCorridor.label}
+              </span>
+              <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest hidden sm:inline">
+                {`// ${activeCorridor.zone}`}
+              </span>
+            </div>
+            <span className="font-mono text-[10px] font-bold text-[#00E5A0] bg-[#18392B]/80 border border-[#00E5A0]/50 px-2.5 py-0.5 rounded-full">
+              {activeCorridor.fairness} FAIRNESS
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {activeCorridor.origins.map((origin) => (
+              <div
+                key={origin.num}
+                className="flex items-center gap-3 px-3.5 py-2.5 rounded-[10px] bg-stone-950/90 border border-stone-850"
+              >
+                <span className="w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-mono font-bold bg-[#18392B] text-[#00E5A0] border-2 border-[#00E5A0] flex-shrink-0">
+                  {origin.num}
+                </span>
+                <div className="min-w-0">
+                  <p className="font-campus text-[11px] font-bold text-white uppercase tracking-wider truncate">
+                    {origin.area}
+                  </p>
+                  <p className="font-mono text-[9px] text-neutral-400 flex items-center gap-1 mt-0.5">
+                    <Train className="w-3 h-3 text-[#DC143C]" />
+                    <span>{origin.eta}</span>
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom HUD Capsule mirroring Hero Footer + Cream Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-stone-800/60">
+        <div className="flex items-center gap-5 font-mono text-[10px] tracking-widest uppercase">
+          <div>
+            <div className="text-neutral-500 text-[8.5px]">AVG TRAVEL</div>
+            <div className="text-white font-bold mt-0.5">{activeCorridor.avgEta}</div>
+          </div>
+          <div className="w-[1px] h-7 bg-stone-800" />
+          <div>
+            <div className="text-neutral-500 text-[8.5px]">SPREAD VARIANCE</div>
+            <div className="text-[#00E5A0] font-bold mt-0.5">{activeCorridor.spread}</div>
+          </div>
+        </div>
+
+        <Link
+          href="/map"
+          className="px-5 py-2.5 bg-[#FBEBE2] hover:bg-[#F2D6C5] text-[#1E1511] font-mono text-[9px] font-bold uppercase tracking-[0.22em] transition-all duration-300 flex items-center justify-center gap-2 rounded-[6px] active:scale-[0.98]"
+        >
+          <span>Explore Live Map</span>
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </Link>
       </div>
     </div>
   );
 }
 
-// ── 4. Scroll-linked Vertical Progress Timeline ──
-function ScrollTimeline() {
-  const steps = [
-    { num: '01', phase: 'SETUP', title: 'Create Group', desc: 'Initialize a group planning workspace in under 30 seconds and define the category profile parameters.', glow: 'rgba(220, 20, 60, 0.12)' },
-    { num: '02', phase: 'SYNC', title: 'Distribute Link', desc: 'Share a unique 8-character invite code. Members enter coordinate pins and budgets privately.', glow: 'rgba(0, 229, 160, 0.12)' },
-    { num: '03', phase: 'COMPUTE', title: 'Synthesize', desc: 'Ola Maps calculates travel times. AI layer compiles three tailored, narrative itinerary options.', glow: 'rgba(220, 20, 60, 0.12)' },
-    { num: '04', phase: 'LOCK', title: 'Consensus', desc: 'Cast votes in the shared planner Group. The winning plan is confirmed and locked automatically.', glow: 'rgba(0, 229, 160, 0.12)' },
-  ];
+// ── 3. Smooth Scroll-Synced Protocol Sequence (Matches Hero Left Rail) ──
+const PROTOCOL_STEPS = [
+  {
+    num: '01',
+    phase: 'SETUP',
+    title: 'Create Group',
+    summary: 'Open a group workspace in 30 seconds.',
+    desc: 'Pick outing date, vibe tags, and activity focus tuned for Mumbai, Navi Mumbai, and Thane.',
+    metric: 'WORKSPACE // < 30 SEC',
+  },
+  {
+    num: '02',
+    phase: 'SYNC',
+    title: 'Share Invite Pin',
+    summary: 'Distribute one short 8-character code.',
+    desc: 'Every member drops their start station or locality pin plus private per-head budget limit without exposing it to the chat.',
+    metric: 'DISCLOSURE // SEALED',
+  },
+  {
+    num: '03',
+    phase: 'COMPUTE',
+    title: 'Compute Routes',
+    summary: 'Balance travel time against budget ceiling.',
+    desc: 'Transit geometry scores rail and road travel fairness alongside verified opening hours, venue categories, and group spend limits.',
+    metric: 'TIERS // 3 OPTIONS',
+  },
+  {
+    num: '04',
+    phase: 'LOCK',
+    title: 'Vote & Lock',
+    summary: 'Consensus confirms the final itinerary.',
+    desc: 'Cast votes directly in the group workspace. When everyone votes or the deadline hits, the winning plan locks automatically.',
+    metric: 'CONSENSUS // AUTHORITATIVE',
+  },
+];
 
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [activeStep, setActiveStep] = useState(0);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      if (!containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const viewportHeight = window.innerHeight;
-      const totalDistance = rect.height;
-      const scrolled = viewportHeight / 2 - rect.top;
-      const pct = Math.min(Math.max(scrolled / totalDistance, 0), 1);
-      setScrollProgress(pct);
-
-      // Determine active step
-      const stepElements = containerRef.current.querySelectorAll('.timeline-step');
-      let minDiff = Infinity;
-      let currentActive = 0;
-      stepElements.forEach((el, index) => {
-        const stepRect = el.getBoundingClientRect();
-        const diff = Math.abs(stepRect.top + stepRect.height / 2 - viewportHeight / 2);
-        if (diff < minDiff) {
-          minDiff = diff;
-          currentActive = index;
-        }
-      });
-      setActiveStep(currentActive);
-    };
-
-    window.addEventListener('scroll', handleScroll);
-    handleScroll(); // Trigger initially
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+function ProtocolSequence({
+  timelineFillRef,
+  activeStep,
+  onRegisterStepNode,
+}: {
+  timelineFillRef: React.RefObject<HTMLDivElement | null>;
+  activeStep: number;
+  onRegisterStepNode: (idx: number, el: HTMLDivElement | null) => void;
+}) {
+  const scrollToStep = (idx: number) => {
+    const el = document.getElementById(`protocol-step-${idx}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
 
   return (
-    <div ref={containerRef} className="relative max-w-4xl mx-auto pl-12 md:pl-20 py-10 space-y-16">
-      {/* Vertical Connection Track */}
-      <div className="absolute left-6 md:left-10 top-0 bottom-0 w-[2px] bg-stone-900">
-        <div
-          className="absolute top-0 w-full bg-gradient-to-b from-[#DC143C] to-[#00E5A0] transition-all duration-150 ease-out shadow-[0_0_8px_#DC143C]"
-          style={{ height: `${scrollProgress * 100}%` }}
-        />
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
+      {/* Left Sticky Editorial Rail matching Hero Left Sidebar */}
+      <div className="lg:col-span-5 lg:sticky lg:top-28 space-y-8">
+        <div className="space-y-3">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.28em] text-[#00E5A0] block">
+            PROTOCOL SEQUENCE // 02
+          </span>
+          <h2 className="font-campus text-3xl sm:text-5xl text-white font-bold leading-[1.08] tracking-[0.04em] uppercase">
+            From Invite To{' '}
+            <span className="font-serif-display italic lowercase font-normal text-[#DC143C]">
+              consensus
+            </span>
+          </h2>
+          <p className="font-sans font-light text-sm text-neutral-400 leading-relaxed max-w-md">
+            Scroll continuously to step through the planning pipeline, or jump directly to any
+            phase on the rail below.
+          </p>
+        </div>
+
+        {/* Exact Hero Left Category-Rail Pattern */}
+        <div className="flex flex-row items-stretch select-none pt-2">
+          <div className="hidden sm:flex flex-col gap-16 items-center mr-8 border-r border-stone-800/50 pr-6 justify-center">
+            <span className="transform -rotate-90 origin-center whitespace-nowrap text-[9px] tracking-[0.35em] font-mono text-neutral-500 uppercase">
+              • .
+            </span>
+            <span className="transform -rotate-90 origin-center whitespace-nowrap text-[9px] tracking-[0.35em] font-mono text-neutral-500 uppercase">
+              • .
+            </span>
+          </div>
+
+          <div className="flex flex-col items-start justify-center gap-3">
+            {PROTOCOL_STEPS.map((step, idx) => {
+              const isCurrent = idx === activeStep;
+              return (
+                <button
+                  key={step.num}
+                  type="button"
+                  onClick={() => scrollToStep(idx)}
+                  className="text-left transition-all duration-300 cursor-pointer focus:outline-none py-0.5"
+                >
+                  {isCurrent ? (
+                    <span className="font-serif-display text-3xl sm:text-4xl font-normal tracking-tight text-white leading-none flex items-baseline gap-2">
+                      {step.title}
+                      <span className="font-mono text-xs text-[#00E5A0] font-normal">
+                        ({step.num})
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="font-campus text-xs sm:text-sm text-neutral-500 hover:text-neutral-300 tracking-wider">
+                      {`${step.num} // ${step.title}`}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Active Step Telemetry Readout Pill */}
+        <div className="bg-stone-950/75 backdrop-blur-md border border-stone-850 rounded-[12px] px-5 py-4 flex items-center justify-between gap-4 max-w-md">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#DC143C] animate-pulse shadow-[0_0_8px_#DC143C] flex-shrink-0" />
+            <div className="min-w-0">
+              <div className="font-mono text-[8.5px] text-neutral-500 uppercase tracking-widest">
+                ACTIVE STAGE
+              </div>
+              <div className="font-campus text-xs font-bold text-white uppercase tracking-wider truncate">
+                {PROTOCOL_STEPS[activeStep]?.num} · {PROTOCOL_STEPS[activeStep]?.title}
+              </div>
+            </div>
+          </div>
+          <span className="font-mono text-[9px] text-[#00E5A0] tracking-widest uppercase flex-shrink-0">
+            {PROTOCOL_STEPS[activeStep]?.phase}
+          </span>
+        </div>
       </div>
 
-      {steps.map((step, idx) => {
-        const isActive = idx <= activeStep;
-        const isCurrent = idx === activeStep;
-        return (
+      {/* Right Scroll-Linked Vertical Spine + Cards */}
+      <div className="lg:col-span-7 relative pl-10 sm:pl-14 space-y-8">
+        <div className="absolute left-3.5 sm:left-5 top-3 bottom-3 w-[2px] bg-stone-900 rounded-full overflow-hidden">
           <div
-            key={step.num}
-            className="timeline-step relative transition-all duration-500 transform text-left"
-            style={{
-              opacity: isCurrent ? 1 : isActive ? 0.85 : 0.4,
-              transform: isCurrent ? 'translateX(0px)' : 'translateX(-4px)'
-            }}
-          >
-            {/* Dot Node */}
-            <div
-              className={`absolute -left-[30px] md:-left-[46px] top-2.5 w-4 h-4 rounded-full bg-stone-950 border-2 transition-all duration-300 flex items-center justify-center ${isActive
-                ? idx % 2 === 0 ? 'border-[#DC143C] scale-110' : 'border-[#00E5A0] scale-110'
-                : 'border-stone-800'
-                }`}
-            >
-              {isActive && (
-                <span className={`w-1.5 h-1.5 rounded-full ${idx % 2 === 0 ? 'bg-[#DC143C]' : 'bg-[#00E5A0]'}`} />
-              )}
-            </div>
+            ref={timelineFillRef}
+            style={{ transform: 'scaleY(0.15)', transformOrigin: 'top' }}
+            className="w-full h-full bg-gradient-to-b from-[#DC143C] via-[#FB7185] to-[#00E5A0] will-change-transform"
+          />
+        </div>
 
-            {/* Glowing step card */}
-            <GlowCard
-              glowColor={step.glow}
-              className={`p-6 md:p-8 bg-stone-950/45 border ${isCurrent
-                ? idx % 2 === 0 ? 'border-[#DC143C]/30' : 'border-[#00E5A0]/30'
-                : 'border-stone-900/30'
-                } rounded-[12px]`}
+        {PROTOCOL_STEPS.map((step, idx) => {
+          const isCurrent = idx === activeStep;
+          const isPassed = idx <= activeStep;
+          return (
+            <div
+              key={step.num}
+              id={`protocol-step-${idx}`}
+              ref={(el) => onRegisterStepNode(idx, el)}
+              className={`timeline-step relative transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                isCurrent ? 'opacity-100 translate-x-0' : isPassed ? 'opacity-80' : 'opacity-50'
+              }`}
             >
-              <span className={`text-[10px] font-mono font-bold uppercase tracking-wider block transition-colors duration-300 ${isCurrent
-                ? idx % 2 === 0 ? 'text-[#DC143C]' : 'text-[#00E5A0]'
-                : 'text-neutral-500'
-                }`}>
-                {step.num} / {step.phase}
-              </span>
-              <h4 className="font-heading text-2xl text-white font-normal uppercase tracking-wide mt-2">{step.title}</h4>
-              <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed mt-3 max-w-2xl">{step.desc}</p>
-            </GlowCard>
-          </div>
-        );
-      })}
+              {/* Circular Node Badge on Spine (Matches Map.tsx beacons) */}
+              <div
+                className={`absolute -left-[34px] sm:-left-[44px] top-7 w-7 h-7 rounded-full flex items-center justify-center text-[9px] font-mono font-bold transition-all duration-300 border-2 ${
+                  isCurrent
+                    ? 'bg-[#2a0b12] text-white border-[#DC143C] shadow-[0_0_12px_rgba(220,20,60,0.65)] scale-110'
+                    : isPassed
+                      ? 'bg-[#18392B] text-[#00E5A0] border-[#00E5A0]'
+                      : 'bg-stone-950 text-neutral-500 border-stone-800'
+                }`}
+              >
+                {step.num}
+              </div>
+
+              <div
+                className={`bg-stone-950/85 backdrop-blur-md rounded-[12px] p-6 sm:p-7 border transition-colors duration-300 ${
+                  isCurrent
+                    ? 'border-[#DC143C]/45 shadow-[0_16px_45px_rgba(0,0,0,0.65)]'
+                    : 'border-stone-850 hover:border-stone-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <span
+                    className={`font-mono text-[9.5px] font-bold uppercase tracking-[0.24em] ${
+                      isCurrent ? 'text-[#DC143C]' : 'text-[#00E5A0]'
+                    }`}
+                  >
+                    {step.num} / {step.phase}
+                  </span>
+                  <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest">
+                    {step.metric}
+                  </span>
+                </div>
+
+                <h3 className="font-campus text-xl sm:text-2xl text-white font-bold uppercase tracking-wide">
+                  {step.title}
+                </h3>
+                <p className="font-mono text-[11px] text-neutral-300 mt-1.5">{step.summary}</p>
+                <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed mt-3">
+                  {step.desc}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -362,128 +619,110 @@ const CATEGORIES = [
   'Sport Centers',
 ];
 
-function GlowingRiverBackground({ color1 = "#DC143C", color2 = "#00E5A0" }: { color1?: string, color2?: string }) {
-  return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-      <svg className="w-full h-full opacity-[0.18]" viewBox="0 0 1440 1000" fill="none" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="river-glow-main" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor={color1} />
-            <stop offset="50%" stopColor={color2} />
-            <stop offset="100%" stopColor={color1} />
-          </linearGradient>
-        </defs>
-        
-        {/* Main Flow Channel */}
-        <path
-          d="M 100 -50 C 400 150, 200 450, 700 550 C 1200 650, 1000 850, 1300 1050"
-          stroke="url(#river-glow-main)"
-          strokeWidth="8"
-          strokeLinecap="round"
-          className="animate-flow-river opacity-60"
-          strokeDasharray="30 25"
-        />
-        
-        <path
-          d="M 120 -50 C 420 150, 220 450, 720 550 C 1220 650, 1020 850, 1320 1050"
-          stroke="url(#river-glow-main)"
-          strokeWidth="3"
-          strokeLinecap="round"
-          className="animate-flow-river-reverse opacity-45"
-          strokeDasharray="15 35"
-        />
-
-        {/* Secondary Winding Streams */}
-        <path
-          d="M 1300 -50 C 900 200, 1100 450, 600 650 C 100 850, 300 950, -50 1050"
-          stroke="url(#river-glow-main)"
-          strokeWidth="5"
-          strokeLinecap="round"
-          className="animate-flow-river opacity-50"
-          strokeDasharray="20 20"
-        />
-      </svg>
-    </div>
-  );
-}
-
-function FluidCanvasBackground() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let animationFrameId: number;
-    let width = (canvas.width = canvas.parentElement?.clientWidth || window.innerWidth);
-    let height = (canvas.height = canvas.parentElement?.clientHeight || 450);
-
-    const handleResize = () => {
-      if (canvas && canvas.parentElement) {
-        width = canvas.width = canvas.parentElement.clientWidth;
-        height = canvas.height = canvas.parentElement.clientHeight;
-      }
-    };
-    window.addEventListener('resize', handleResize);
-
-    let offset = 0;
-    const render = () => {
-      ctx.clearRect(0, 0, width, height);
-      offset += 0.005;
-
-      // Draw 3 layers of waves to create a reflecting lake surface effect
-      for (let j = 0; j < 3; j++) {
-        ctx.beginPath();
-        const grad = ctx.createLinearGradient(0, 0, width, 0);
-        if (j === 0) {
-          grad.addColorStop(0, 'rgba(220, 20, 60, 0.12)'); // Crimson
-          grad.addColorStop(1, 'rgba(0, 229, 160, 0.03)'); // Emerald
-          ctx.lineWidth = 2;
-        } else if (j === 1) {
-          grad.addColorStop(0, 'rgba(0, 229, 160, 0.09)');
-          grad.addColorStop(1, 'rgba(220, 20, 60, 0.06)');
-          ctx.lineWidth = 3;
-        } else {
-          grad.addColorStop(0, 'rgba(220, 20, 60, 0.05)');
-          grad.addColorStop(1, 'rgba(0, 229, 160, 0.12)');
-          ctx.lineWidth = 1.5;
-        }
-
-        ctx.strokeStyle = grad;
-
-        for (let i = 0; i <= width; i += 8) {
-          const y =
-            height * 0.55 +
-            Math.sin(i * 0.0035 + offset + j * 1.5) * 50 +
-            Math.cos(i * 0.0015 - offset * 1.2) * 25 +
-            Math.sin(i * 0.007 + offset * 0.4) * 12;
-          if (i === 0) ctx.moveTo(i, y);
-          else ctx.lineTo(i, y);
-        }
-        ctx.stroke();
-      }
-
-      animationFrameId = requestAnimationFrame(render);
-    };
-
-    render();
-    return () => {
-      cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', handleResize);
-    };
-  }, []);
-
-  return <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none z-0 w-full h-full" />;
-}
-
 export default function HomePage() {
   const { isSignedIn } = useAuth();
   const [activeCategory, setActiveCategory] = useState<string>('Cafes');
   const [selectedPinId, setSelectedPinId] = useState<string>('cafes-01');
   const [currentDateTime, setCurrentDateTime] = useState<{ date: string; time: string } | null>(null);
   const [weather, setWeather] = useState<{ temp: number; windSpeed: number; windDirection: string } | null>(null);
+  const [selectedCatalogIndex, setSelectedCatalogIndex] = useState<number>(0);
+
+  // Smooth RAF-interpolated continuous scroll progress & active protocol step
+  const topProgressRef = useRef<HTMLDivElement>(null);
+  const timelineFillRef = useRef<HTMLDivElement>(null);
+  const stepsSectionRef = useRef<HTMLElement>(null);
+  const stepNodeRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [activeStep, setActiveStep] = useState<number>(0);
+  const activeStepRef = useRef<number>(0);
+
+  const registerStepNode = (idx: number, el: HTMLDivElement | null) => {
+    stepNodeRefs.current[idx] = el;
+  };
+
+  useEffect(() => {
+    let rafId = 0;
+    let currentPagePct = 0;
+    let targetPagePct = 0;
+    let currentTimelinePct = 0.15;
+    let targetTimelinePct = 0.15;
+
+    const computeTargets = () => {
+      const doc = document.documentElement;
+      const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
+      targetPagePct = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+
+      if (stepsSectionRef.current) {
+        const rect = stepsSectionRef.current.getBoundingClientRect();
+        const viewportH = window.innerHeight;
+        const progress = (viewportH * 0.55 - rect.top) / Math.max(1, rect.height * 0.72);
+        targetTimelinePct = Math.min(1, Math.max(0.08, progress));
+      }
+
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      const focusY = window.innerHeight * 0.45;
+      stepNodeRefs.current.forEach((node, idx) => {
+        if (!node) return;
+        const r = node.getBoundingClientRect();
+        const centerDist = Math.abs(r.top + r.height / 2 - focusY);
+        if (centerDist < bestDist) {
+          bestDist = centerDist;
+          bestIdx = idx;
+        }
+      });
+
+      if (bestIdx !== activeStepRef.current) {
+        activeStepRef.current = bestIdx;
+        setActiveStep(bestIdx);
+      }
+    };
+
+    const tick = () => {
+      currentPagePct += (targetPagePct - currentPagePct) * 0.16;
+      currentTimelinePct += (targetTimelinePct - currentTimelinePct) * 0.16;
+
+      if (topProgressRef.current) {
+        topProgressRef.current.style.transform = `scaleX(${currentPagePct.toFixed(4)})`;
+      }
+      if (timelineFillRef.current) {
+        timelineFillRef.current.style.transform = `scaleY(${currentTimelinePct.toFixed(4)})`;
+      }
+
+      if (
+        Math.abs(targetPagePct - currentPagePct) > 0.0005 ||
+        Math.abs(targetTimelinePct - currentTimelinePct) > 0.0005
+      ) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const onScroll = () => {
+      computeTargets();
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    computeTargets();
+    currentPagePct = targetPagePct;
+    currentTimelinePct = targetTimelinePct;
+    if (topProgressRef.current) {
+      topProgressRef.current.style.transform = `scaleX(${currentPagePct.toFixed(4)})`;
+    }
+    if (timelineFillRef.current) {
+      timelineFillRef.current.style.transform = `scaleY(${currentTimelinePct.toFixed(4)})`;
+    }
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Map zoom and center states (Centered on Mumbai)
   const [mapCenter, setMapCenter] = useState<[number, number]>([72.895, 19.076]);
@@ -599,9 +838,17 @@ export default function HomePage() {
 
   return (
     <div className="flex flex-col min-h-screen bg-[#0A0A0C] text-foreground font-sans selection:bg-[#DC143C]/20 selection:text-[#DC143C]">
+      {/* Fixed 2px Scroll Telemetry Bar (GPU scaleX, zero re-render jitter) */}
+      <div className="fixed top-0 left-0 right-0 h-[2px] z-50 pointer-events-none bg-transparent">
+        <div
+          ref={topProgressRef}
+          style={{ transform: 'scaleX(0)', transformOrigin: 'left' }}
+          className="h-full w-full bg-gradient-to-r from-[#DC143C] via-[#FB7185] to-[#00E5A0] will-change-transform"
+        />
+      </div>
 
-      {/* ── SECTION 1: FULL VIEWPORT INTERACTIVE MAP CONSOLE ── */}
-      <section className="h-screen w-screen relative overflow-hidden bg-[#0D0A08] border-b border-stone-900/60 z-20">
+      {/* ── SECTION 1: FULL VIEWPORT INTERACTIVE MAP CONSOLE (HERO) ── */}
+      <section className="h-screen w-full relative overflow-hidden bg-[#0D0A08] z-20">
 
         {/* Full-Bleed Map Canvas */}
         <Map
@@ -809,227 +1056,362 @@ export default function HomePage() {
       </section>
 
 
-      {/* ── SECTION 2: WHERE COORDINATION FLOWS (BENTO FLOW WITH SVG RIVERS) ── */}
-      <section id="about" className="bg-[#070709] py-28 md:py-36 relative overflow-hidden border-t border-stone-900/40">
-        {/* EverSwap-Inspired Animated River Background */}
-        <GlowingRiverBackground />
+      {/* ── CONTINUOUS POST-HERO CARTOGRAPHY STREAM (MATCHED TO HERO HUD) ── */}
+      <div className="relative bg-[#0A0A0C] overflow-x-clip">
+        {/* Seamless Gradient Bridge fading directly out of Hero Map Console */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 right-0 h-36 bg-gradient-to-b from-[#0D0A08] via-[#0A0A0C]/80 to-transparent z-10"
+        />
 
-        <div className="mx-auto max-w-7xl px-8 relative z-10" id="features">
-          <ScrollReveal className="text-center max-w-3xl mx-auto mb-24 space-y-4">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-[0.3em] text-[#DC143C]">
-              [ PROTOCOL CAPABILITIES ]
-            </span>
-            <h2 className="font-heading text-5xl sm:text-7xl text-white font-normal leading-tight tracking-tight uppercase">
-              Where Coordination <span className="text-glow text-[#00E5A0] font-serif-display italic lowercase font-light">flows</span>
-            </h2>
-            <p className="text-sm font-light text-neutral-400 leading-relaxed font-sans max-w-xl mx-auto pt-2">
-              Hangoutt automates spatial midpoint calculations, budget ceilings, and group consensus. No chat lists. Just optimal itineraries.
-            </p>
-          </ScrollReveal>
+        {/* Subtle Unified Cartography Grid & Ambient Vignette */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 hud-grid opacity-[0.22] z-0" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 cartography-contours z-0" />
 
-          {/* Bento Grid layout winding along the river */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10">
-            {/* Card 1: Centroids */}
-            <ScrollReveal>
-              <div className="relative group overflow-hidden bg-stone-950/80 border border-stone-900/60 p-8 flex flex-col justify-between h-[360px] rounded-[12px] transition-all duration-300 hover:border-[#DC143C]/40 hover:bg-stone-950/90 shadow-[0_4px_30px_rgba(0,0,0,0.4)]">
-                {/* Accent glow corner */}
-                <div className="absolute top-0 right-0 w-32 h-32 bg-radial-gradient from-[#DC143C]/10 to-transparent pointer-events-none rounded-bl-full" />
-                
-                <div className="relative z-10 space-y-6">
-                  <div className="flex justify-between items-center">
-                    <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest">GATEWAY // 01</span>
-                    <span className="w-2 h-2 rounded-full bg-[#DC143C] animate-pulse shadow-[0_0_8px_#DC143C]" />
-                  </div>
-                  
-                  <div className="space-y-3">
-                    <h3 className="font-heading text-2xl text-white font-normal uppercase tracking-wide">
-                      Fair Centroid Midpoints
-                    </h3>
-                    <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed">
-                      Computes travel centroids that minimize overall group commute times, so the furthest members do not bear the full travel burden.
-                    </p>
-                  </div>
+        {/* ── SECTION 2: SPATIAL CAPABILITIES BENTO (HERO CONSOLE STYLE) ── */}
+        <section id="about" className="relative pt-24 pb-20 md:pt-32 md:pb-28 z-10">
+          <div id="features" className="mx-auto max-w-7xl px-6 sm:px-10 lg:px-14 space-y-12">
+            <ScrollReveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="space-y-3 max-w-2xl">
+                <span className="inline-flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-[0.28em] text-[#DC143C]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#DC143C]" />
+                  CARTOGRAPHY ENGINE // 01
+                </span>
+                <h2 className="font-campus text-3xl sm:text-5xl lg:text-[54px] text-white font-bold leading-[1.06] tracking-[0.04em] uppercase">
+                  Where Mumbai{' '}
+                  <span className="font-serif-display italic lowercase font-normal text-[#DC143C]">
+                    converges
+                  </span>
+                </h2>
+                <p className="font-sans font-light text-neutral-400 text-sm sm:text-base leading-relaxed">
+                  Same spatial clarity inside your group plans: balanced midpoints, private budget
+                  ceilings, and verified places across Mumbai, Navi Mumbai, and Thane.
+                </p>
+              </div>
+
+              {/* Hero-matched Telemetry Pill */}
+              <div className="self-start lg:self-end bg-stone-950/75 backdrop-blur-md border border-stone-850 rounded-[12px] px-5 py-3.5 flex items-center gap-5 font-mono text-[9.5px] uppercase tracking-widest">
+                <div>
+                  <div className="text-neutral-500 text-[8px]">COVERAGE</div>
+                  <div className="text-white font-bold mt-0.5">MMR TRI-ZONE</div>
                 </div>
-
-                <div className="border-t border-stone-900/60 pt-4 flex items-center justify-between text-[10px] font-mono text-neutral-500">
-                  <span>METRIC: TRANSIT SYNC</span>
-                  <span className="text-[#DC143C] group-hover:translate-x-1 transition-transform">→</span>
+                <div className="w-[1px] h-7 bg-stone-800" />
+                <div>
+                  <div className="text-neutral-500 text-[8px]">COORDINATE SYNC</div>
+                  <div className="text-[#00E5A0] font-bold mt-0.5">OPERATIONAL</div>
                 </div>
               </div>
             </ScrollReveal>
 
-            {/* Card 2: Zero-Disclosure */}
-            <ScrollReveal>
-              <div className="relative group overflow-hidden bg-stone-950/80 border border-stone-900/60 p-8 flex flex-col justify-between h-[360px] rounded-[12px] transition-all duration-300 hover:border-[#00E5A0]/40 hover:bg-stone-950/90 shadow-[0_4px_30px_rgba(0,0,0,0.4)]">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-radial-gradient from-[#00E5A0]/10 to-transparent pointer-events-none rounded-bl-full" />
-                
-                <div className="relative z-10 space-y-6">
-                  <div className="flex justify-between items-center">
-                    <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest">SECURITY // 02</span>
-                    <span className="w-2 h-2 rounded-full bg-[#00E5A0] animate-pulse shadow-[0_0_8px_#00E5A0]" />
+            {/* Primary Asymmetric HUD Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+              <ScrollReveal className="lg:col-span-7">
+                <InteractiveMidpointConsole />
+              </ScrollReveal>
+
+              {/* Right Column: Curated Venue Carousel Card matching Hero Right Rail */}
+              <ScrollReveal delayMs={80} className="lg:col-span-5">
+                <div className="bg-stone-950/85 border border-stone-800/80 backdrop-blur-md rounded-[12px] p-6 sm:p-8 flex flex-col justify-between gap-5 h-full shadow-[0_20px_50px_rgba(0,0,0,0.55)]">
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[9px] text-[#00E5A0] tracking-[0.25em] uppercase font-bold">
+                        CURATED VENUE INDEX
+                      </span>
+                      <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest">
+                        SPOTS 01 – 04
+                      </span>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {CURATED_INDEX_PREVIEW.map((spot, idx) => {
+                        const isPicked = idx === selectedCatalogIndex;
+                        return (
+                          <button
+                            key={spot.num}
+                            type="button"
+                            onClick={() => setSelectedCatalogIndex(idx)}
+                            className={`flex items-center gap-4 px-4 py-3 border text-left transition-all duration-300 cursor-pointer rounded-[12px] w-full ${
+                              isPicked
+                                ? 'border-[#00E5A0]/50 bg-stone-900/90 opacity-100'
+                                : 'border-stone-850 bg-[#0D0A08]/85 opacity-80 hover:opacity-100 hover:border-stone-700'
+                            }`}
+                          >
+                            <div className="relative w-10 h-10 flex-shrink-0">
+                              <Image
+                                src={spot.image}
+                                alt={spot.name}
+                                width={40}
+                                height={40}
+                                className="w-full h-full rounded-full object-cover grayscale border-2 border-[#00E5A0]"
+                              />
+                              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-[8.5px] font-mono font-bold bg-[#18392B] text-[#00E5A0] border-2 border-[#00E5A0]">
+                                {spot.num}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1 flex-1 min-w-0">
+                              <p className="font-campus text-[11px] font-bold text-white uppercase tracking-wider leading-none truncate">
+                                {spot.name}
+                              </p>
+                              <p className="font-mono text-[9px] text-neutral-400 leading-none truncate">
+                                {spot.meta}
+                              </p>
+                            </div>
+
+                            <span className="hidden sm:inline font-mono text-[8px] text-neutral-500 uppercase tracking-widest flex-shrink-0">
+                              {spot.tag}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  
-                  <div className="space-y-3">
-                    <h3 className="font-heading text-2xl text-white font-normal uppercase tracking-wide">
-                      Zero-Disclosure Limits
+
+                  <div className="pt-3 border-t border-stone-800/60 flex items-center justify-between text-[9.5px] font-mono uppercase tracking-wider text-neutral-400">
+                    <span>VERIFIED OPENING HOURS & PRICING</span>
+                    <span className="text-[#00E5A0] font-bold">
+                      {CURATED_INDEX_PREVIEW[selectedCatalogIndex]?.name}
+                    </span>
+                  </div>
+                </div>
+              </ScrollReveal>
+            </div>
+
+            {/* Secondary Telemetry Cards matching Hero Bottom Capsules */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+              <ScrollReveal>
+                <div className="bg-stone-950/85 border border-stone-800/80 backdrop-blur-md rounded-[12px] p-6 sm:p-8 flex flex-col justify-between gap-6 h-full hover:border-[#00E5A0]/35 transition-colors duration-300">
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[9px] text-[#00E5A0] tracking-[0.25em] uppercase font-bold">
+                        PRIVACY PROTOCOL // ZERO-DISCLOSURE
+                      </span>
+                      <ShieldCheck className="w-4 h-4 text-[#00E5A0]" />
+                    </div>
+                    <h3 className="font-campus text-xl sm:text-2xl text-white font-bold uppercase tracking-wide">
+                      Sealed Pins & Budget Caps
                     </h3>
                     <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed">
-                      Start coordinates and budgets remain entirely private. Only mathematically derived averages and overlap caps are processed.
+                      Individual start coordinates and max budgets never appear in group votes. The
+                      planner scores venues strictly within your group overlap ceiling.
                     </p>
+                  </div>
+
+                  <div className="bg-[#0D0A08]/90 border border-stone-850 rounded-[10px] px-4 py-3 flex items-center justify-between gap-4 font-mono text-[9px] uppercase tracking-widest">
+                    <span className="text-neutral-400">MEMBER COORDINATES</span>
+                    <span className="w-[1px] h-5 bg-stone-800" />
+                    <span className="text-[#00E5A0] font-bold">PRIVATE PER MEMBER</span>
+                  </div>
+                </div>
+              </ScrollReveal>
+
+              <ScrollReveal delayMs={90}>
+                <div className="bg-stone-950/85 border border-stone-800/80 backdrop-blur-md rounded-[12px] p-6 sm:p-8 flex flex-col justify-between gap-6 h-full hover:border-[#DC143C]/35 transition-colors duration-300">
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[9px] text-[#DC143C] tracking-[0.25em] uppercase font-bold">
+                        SYNTHESIS ENGINE // 3-OPTION COMPILER
+                      </span>
+                      <Layers className="w-4 h-4 text-[#DC143C]" />
+                    </div>
+                    <h3 className="font-campus text-xl sm:text-2xl text-white font-bold uppercase tracking-wide">
+                      Curated Archetype Plans
+                    </h3>
+                    <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed">
+                      Generates three distinct multi-stop itineraries scored for category diversity,
+                      transit fairness, and spend—or launch an instant Quick Plan in one tap.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-wider">
+                      <span className="px-2.5 py-1 rounded-[6px] bg-[#0D0A08] border border-stone-850 text-neutral-300">
+                        Budget
+                      </span>
+                      <span className="px-2.5 py-1 rounded-[6px] bg-[#0D0A08] border border-[#DC143C]/50 text-white">
+                        Balanced
+                      </span>
+                      <span className="px-2.5 py-1 rounded-[6px] bg-[#0D0A08] border border-stone-850 text-neutral-300">
+                        Quick Plan
+                      </span>
+                    </div>
+
+                    <Link
+                      href={isSignedIn ? '/groups' : '/sign-up'}
+                      className="px-4 py-2 bg-[#FBEBE2] hover:bg-[#F2D6C5] text-[#1E1511] font-mono text-[9px] font-bold uppercase tracking-[0.22em] rounded-[6px] transition-all duration-300"
+                    >
+                      {isSignedIn ? 'Open Groups' : 'Try Planner'}
+                    </Link>
+                  </div>
+                </div>
+              </ScrollReveal>
+            </div>
+          </div>
+        </section>
+
+        {/* ── SECTION 3: CONTINUOUS PROTOCOL SEQUENCE (MATCHES HERO RAIL) ── */}
+        <section ref={stepsSectionRef} id="steps" className="relative py-20 md:py-28 z-10">
+          <div className="mx-auto max-w-7xl px-6 sm:px-10 lg:px-14">
+            <ProtocolSequence
+              timelineFillRef={timelineFillRef}
+              activeStep={activeStep}
+              onRegisterStepNode={registerStepNode}
+            />
+          </div>
+        </section>
+
+        {/* ── SECTION 4: DISPATCH TERMINAL CTA (MATCHED TO HERO CONSOLE) ── */}
+        <section id="cta" className="relative pt-14 pb-24 md:pt-20 md:pb-32 z-10">
+          <div className="mx-auto max-w-7xl px-6 sm:px-10 lg:px-14">
+            <ScrollReveal>
+              <div className="relative overflow-hidden rounded-[16px] bg-stone-950/90 border border-stone-800/80 backdrop-blur-md p-8 sm:p-14 lg:p-16 shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+                {/* Ambient crimson & emerald corner glow echoing Hero Map */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#DC143C]/10 blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-[#00E5A0]/10 blur-3xl"
+                />
+
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-10">
+                  <div className="space-y-5 max-w-2xl">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-2 h-2 rounded-full bg-[#00E5A0] animate-pulse shadow-[0_0_8px_#00E5A0]" />
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.28em] text-[#00E5A0]">
+                        READY FOR DISPATCH // MUMBAI · NAVI MUMBAI · THANE
+                      </span>
+                    </div>
+
+                    <h2 className="font-campus text-3xl sm:text-5xl lg:text-6xl text-white font-bold uppercase leading-[1.06] tracking-[0.04em]">
+                      Ready for the{' '}
+                      <span className="font-serif-display italic lowercase font-normal text-[#DC143C]">
+                        night?
+                      </span>
+                    </h2>
+
+                    <p className="font-sans font-light text-sm sm:text-base text-neutral-400 leading-relaxed max-w-xl">
+                      Invite your group, keep commutes and budgets private, and lock a balanced
+                      itinerary across Mumbai&apos;s best spots in minutes.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row lg:flex-col gap-3.5 sm:items-center lg:items-stretch flex-shrink-0">
+                    <Link
+                      href={isSignedIn ? '/groups' : '/sign-up'}
+                      className="px-8 py-4 bg-gradient-to-r from-[#DC143C] to-[#FB7185] hover:from-[#E11D48] hover:to-[#F43F5E] text-black font-mono font-bold text-[11px] uppercase tracking-[0.18em] transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] shadow-[0_8px_24px_rgba(220,20,60,0.3)] rounded-[8px] text-center"
+                    >
+                      {isSignedIn ? 'Go to Group Workspace' : 'Start Hangout'}
+                    </Link>
+
+                    <Link
+                      href="/map"
+                      className="px-8 py-3.5 bg-[#FBEBE2] hover:bg-[#F2D6C5] text-[#1E1511] font-mono text-[10px] font-bold uppercase tracking-[0.22em] transition-all duration-300 rounded-[6px] text-center"
+                    >
+                      Browse Full Mumbai Map
+                    </Link>
                   </div>
                 </div>
 
-                <div className="border-t border-stone-900/60 pt-4 flex items-center justify-between text-[10px] font-mono text-neutral-500">
-                  <span>SECURITY: ENVELOPE V4</span>
-                  <span className="text-[#00E5A0] group-hover:translate-x-1 transition-transform">→</span>
+                {/* Coordinate Footer Bar mirroring Hero Scale & Telemetry Strip */}
+                <div className="relative z-10 mt-10 pt-6 border-t border-stone-800/70 flex flex-wrap items-center justify-between gap-4 font-mono text-[9px] text-neutral-500 uppercase tracking-widest">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span>19.0760° N // 72.8777° E</span>
+                    <span className="hidden sm:inline text-stone-700">|</span>
+                    <span className="text-neutral-400">FREE PUBLIC WORKSPACES</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span>SCALE: MMR</span>
+                    <div className="w-16 h-[5px] border-x border-b border-neutral-600" />
+                  </div>
                 </div>
               </div>
             </ScrollReveal>
+          </div>
+        </section>
 
-            {/* Card 3: Compiler */}
-            <ScrollReveal>
-              <div className="relative group overflow-hidden bg-stone-950/80 border border-stone-900/60 p-8 flex flex-col justify-between h-[360px] rounded-[12px] transition-all duration-300 hover:border-[#DC143C]/40 hover:bg-stone-950/90 shadow-[0_4px_30px_rgba(0,0,0,0.4)]">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-radial-gradient from-[#DC143C]/10 to-transparent pointer-events-none rounded-bl-full" />
-                
-                <div className="relative z-10 space-y-6">
-                  <div className="flex justify-between items-center">
-                    <span className="font-mono text-[9px] text-neutral-500 uppercase tracking-widest">COMPILER // 03</span>
-                    <span className="w-2 h-2 rounded-full bg-[#DC143C] animate-pulse shadow-[0_0_8px_#DC143C]" />
-                  </div>
-                  
-                  <div className="space-y-3">
-                    <h3 className="font-heading text-2xl text-white font-normal uppercase tracking-wide">
-                      Consensus Compiler
-                    </h3>
-                    <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed">
-                      Compiles 3 curated itinerary options based on group archetype parameters. Voting is registered directly in the shared workspace.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="border-t border-stone-900/60 pt-4 flex items-center justify-between text-[10px] font-mono text-neutral-500">
-                  <span>SYSTEM: ORACLE CORES</span>
-                  <span className="text-[#DC143C] group-hover:translate-x-1 transition-transform">→</span>
-                </div>
+        {/* ── MATCHED FOOTER ── */}
+        <footer className="relative z-10 py-14 border-t border-stone-900/60 text-xs text-neutral-500 font-mono">
+          <div className="max-w-7xl mx-auto px-6 sm:px-10 lg:px-14">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-10 mb-12">
+              <div className="md:col-span-2 space-y-3.5">
+                <span className="font-campus text-2xl text-white block leading-none uppercase font-extrabold tracking-[0.08em]">
+                  HANG
+                  <span className="text-[#DC143C] font-serif-display lowercase italic font-normal">
+                    out
+                  </span>
+                </span>
+                <p className="text-neutral-500 text-[10px] tracking-wider max-w-sm leading-relaxed">
+                  SPATIAL GROUP PLANNING ENGINE // BUILT FOR MUMBAI, NAVI MUMBAI, AND THANE.
+                </p>
               </div>
-            </ScrollReveal>
-          </div>
-        </div>
-      </section>
 
-      {/* ── SECTION 3: THE PROTOCOL TIMELINE (SCROLL PROGRESS CONNECTOR) ── */}
-      <section id="steps" className="bg-[#0A0A0C] py-28 md:py-36 border-t border-stone-900/40 relative overflow-hidden">
-        {/* Subtle glowing lines crossing behind the timeline */}
-        <div className="absolute inset-0 pointer-events-none opacity-[0.06]">
-          <svg className="w-full h-full" viewBox="0 0 1440 800" fill="none" preserveAspectRatio="none">
-            <path d="M-100 400 C300 100, 500 700, 900 400 C1100 200, 1300 600, 1540 400" stroke="#DC143C" strokeWidth="3" />
-            <path d="M-100 450 C350 150, 450 650, 950 450 C1150 250, 1250 550, 1540 450" stroke="#00E5A0" strokeWidth="2" strokeDasharray="10 10" />
-          </svg>
-        </div>
+              <div>
+                <h4 className="text-[10px] text-white uppercase mb-4 tracking-widest border-b border-stone-900 pb-2">
+                  Navigation
+                </h4>
+                <ul className="space-y-2.5 text-[10px] uppercase tracking-wider">
+                  <li>
+                    <Link href="#about" className="hover:text-white transition-colors">
+                      About &amp; Engine
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="#features" className="hover:text-white transition-colors">
+                      Capabilities
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="#steps" className="hover:text-white transition-colors">
+                      Protocol Sequence
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      href="/map"
+                      className="text-[#00E5A0] hover:text-white font-bold transition-colors"
+                    >
+                      Live Catalog Map
+                    </Link>
+                  </li>
+                </ul>
+              </div>
 
-        <div className="mx-auto max-w-7xl px-8 relative z-10">
-          <ScrollReveal className="text-center max-w-3xl mx-auto mb-20 space-y-3">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-[0.3em] text-[#00E5A0]">
-              [ PROTOCOL TIMELINE ]
-            </span>
-            <h2 className="font-heading text-5xl sm:text-6xl text-white font-normal leading-tight tracking-tight uppercase">
-              The Path to <span className="text-glow text-[#DC143C] font-serif-display italic lowercase font-light">consensus</span>
-            </h2>
-            <p className="text-xs font-mono text-neutral-500 uppercase tracking-widest mt-3">
-              Scroll down to advance the synchronization stream
-            </p>
-          </ScrollReveal>
-
-          {/* Interactive Timeline Component */}
-          <ScrollTimeline />
-        </div>
-      </section>
-
-      {/* ── SECTION 4: CALL TO ACTION EDITORIAL (REFLECTIVE LIQUID WAVES) ── */}
-      <section id="cta" className="relative py-36 border-t border-stone-900/40 overflow-hidden bg-black text-center min-h-[450px]">
-        {/* HTML5 Canvas fluid wave background simulation */}
-        <FluidCanvasBackground />
-
-        {/* Ambient background shade overlay */}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0A0A0C] via-transparent to-black z-0 pointer-events-none" />
-
-        <div className="relative z-10 max-w-4xl mx-auto px-8 space-y-10">
-          <ScrollReveal className="space-y-4">
-            <span className="inline-block text-xs font-mono font-bold uppercase tracking-[0.25em] text-[#00E5A0]">
-              [ START EXECUTION ]
-            </span>
-            <h2 className="font-heading text-6xl sm:text-8xl text-white font-normal uppercase leading-none tracking-tight">
-              Ready for the <span className="text-glow text-[#DC143C] font-serif-display italic lowercase font-light">night?</span>
-            </h2>
-            <p className="text-sm font-light text-neutral-400 max-w-xl mx-auto pt-2 font-sans leading-relaxed">
-              Connect your friends, coordinate your coordinates, and let Hangoutt compile your most optimal outing.
-            </p>
-          </ScrollReveal>
-
-          <ScrollReveal>
-            {isSignedIn ? (
-              <Link href="/groups" passHref>
-                <button
-                  type="button"
-                  className="px-16 py-5.5 bg-gradient-to-r from-[#DC143C] to-[#FB7185] hover:from-[#E11D48] hover:to-[#F43F5E] text-black font-mono font-bold text-xs uppercase tracking-[0.25em] transition-all hover:scale-105 active:scale-95 duration-300 cursor-pointer shadow-[0_0_20px_rgba(220,20,60,0.3)] rounded-[8px]"
-                >
-                  Go to Groups
-                </button>
-              </Link>
-            ) : (
-              <Link href="/sign-up" passHref>
-                <button
-                  type="button"
-                  className="px-16 py-5.5 bg-gradient-to-r from-[#DC143C] to-[#FB7185] hover:from-[#E11D48] hover:to-[#F43F5E] text-black font-mono font-bold text-xs uppercase tracking-[0.25em] transition-all hover:scale-105 active:scale-95 duration-300 cursor-pointer shadow-[0_0_20px_rgba(220,20,60,0.3)] rounded-[8px]"
-                >
-                  START A HANGOUT
-                </button>
-              </Link>
-            )}
-          </ScrollReveal>
-        </div>
-      </section>
-
-      {/* ── FOOTER ── */}
-      <footer className="bg-[#070709] py-16 border-t border-stone-950 text-xs text-neutral-500 font-mono">
-        <div className="max-w-7xl mx-auto px-8">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-12 mb-16">
-            <div className="md:col-span-2 space-y-4">
-              <span className="font-campus text-2xl text-white block leading-none uppercase">HANG<span className="text-[#DC143C] font-serif-display lowercase italic font-normal">out</span></span>
-              <p className="text-neutral-500 text-[10px] tracking-wider max-w-sm">
-                AI COORDINATION PLATFORM 4.0 // ENGINEERED FOR THE METROPOLIS THAT NEVER SLEEPS.
-              </p>
+              <div>
+                <h4 className="text-[10px] text-white uppercase mb-4 tracking-widest border-b border-stone-900 pb-2">
+                  Region
+                </h4>
+                <ul className="space-y-2.5 text-[10px]">
+                  <li className="text-neutral-400 uppercase tracking-wider">
+                    Mumbai · Navi Mumbai · Thane
+                  </li>
+                  <li className="text-neutral-600 font-sans">
+                    © {new Date().getFullYear()} Hangoutt. All rights reserved.
+                  </li>
+                </ul>
+              </div>
             </div>
-            <div>
-              <h4 className="text-[10px] text-white uppercase mb-4 tracking-widest border-b border-stone-900 pb-2">Protocols</h4>
-              <ul className="space-y-2.5 text-[10px]">
-                <li><Link href="#about" className="hover:text-white transition-colors">Venue Discovery</Link></li>
-                <li><Link href="#steps" className="hover:text-white transition-colors">Transit Intelligence</Link></li>
-                <li><Link href="#cta" className="hover:text-white transition-colors">Group Consensus</Link></li>
-                <li><Link href="/map" className="text-[#DC143C] hover:text-[#00E5A0] font-bold transition-colors">Live Map</Link></li>
-              </ul>
-            </div>
-            <div>
-              <h4 className="text-[10px] text-white uppercase mb-4 tracking-widest border-b border-stone-900 pb-2">HQ</h4>
-              <ul className="space-y-2.5 text-[10px]">
-                <li className="text-neutral-500 uppercase">Bandra West, Mumbai</li>
-                <li className="text-neutral-600 font-sans">© {new Date().getFullYear()} Hangoutt Technologies Pvt. Ltd.</li>
-              </ul>
+
+            <div className="pt-8 border-t border-stone-900/60 flex flex-col md:flex-row justify-between items-center gap-4 text-[9px] text-neutral-600">
+              <div className="flex gap-6">
+                <Link href="/privacy" className="hover:text-white transition-colors uppercase">
+                  Privacy Policy
+                </Link>
+                <Link href="/terms" className="hover:text-white transition-colors uppercase">
+                  Terms of Service
+                </Link>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#00E5A0] animate-pulse shadow-[0_0_8px_#00E5A0]" />
+                <span className="uppercase text-[9px] tracking-wider text-neutral-400">
+                  PLANNING PROTOCOLS OPERATIONAL
+                </span>
+              </div>
             </div>
           </div>
-
-          <div className="pt-8 border-t border-stone-900/60 flex flex-col md:flex-row justify-between items-center gap-4 text-[9px] text-neutral-600">
-            <div className="flex gap-6">
-              <span>PRIVACY_ENVELOPE_V4</span>
-              <span>TERMS_OF_SERVICE</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[#00E5A0] animate-pulse shadow-[0_0_8px_#00E5A0]" />
-              <span className="uppercase text-[9px] tracking-wider text-neutral-400">PLANNING PROTOCOLS OPERATIONAL</span>
-            </div>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
     </div>
   );

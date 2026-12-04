@@ -211,6 +211,13 @@
       "when": 1790242008541,
       "tag": "0029_add_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1791000000000,
+      "tag": "0033_audit_fixes",
+      "breakpoints": true
     }
   ]
 }

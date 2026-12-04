@@ -65,56 +65,66 @@ export default function Map({
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<maplibregl.Map | null>(null);
   const activeMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const onMarkerClickRef = useRef(onMarkerClick);
+  const [lng, lat] = center;
+  const initialCenterRef = useRef<[number, number]>([lng, lat]);
+  const initialZoomRef = useRef<number>(zoom);
 
-  // Initialize the Map once
   useEffect(() => {
-    if (!mapContainer.current) return;
+    onMarkerClickRef.current = onMarkerClick;
+  }, [onMarkerClick]);
+
+  // Initialize the Map once using OpenFreeMap dark vector tiles (no API key required)
+  useEffect(() => {
+    const container = mapContainer.current;
+    if (!container) return;
 
     const map = new maplibregl.Map({
-      container: mapContainer.current,
+      container,
       cooperativeGestures: true,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: [
-              'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
-            ],
-            tileSize: 256,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-          },
-        },
-        layers: [
-          {
-            id: 'osm',
-            type: 'raster',
-            source: 'osm',
-          },
-        ],
-      },
-      center: center,
-      zoom: zoom,
+      style: 'https://tiles.openfreemap.org/styles/dark',
+      center: initialCenterRef.current,
+      zoom: initialZoomRef.current,
+      attributionControl: { compact: true },
     });
+
+    map.on('style.load', () => {
+      try {
+        if (map.getLayer('background')) {
+          map.setPaintProperty('background', 'background-color', '#0D0A08');
+        }
+        if (map.getLayer('water')) {
+          map.setPaintProperty('water', 'fill-color', '#151314');
+        }
+      } catch {
+        // Keep upstream OpenFreeMap dark palette if layer IDs change.
+      }
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(container);
 
     mapInstance.current = map;
 
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapInstance.current = null;
     };
-  }, []); // Run once on mount
+  }, []);
 
   // Fly/pan to center when center or zoom changes
   useEffect(() => {
     const map = mapInstance.current;
     if (!map) return;
     map.easeTo({
-      center: center,
+      center: [lng, lat],
       zoom: zoom,
-      duration: 1200
+      duration: 1200,
     });
-  }, [center[0], center[1], zoom]);
+  }, [lng, lat, zoom]);
 
   // Update markers dynamically when markers array changes
   useEffect(() => {
@@ -122,16 +132,14 @@ export default function Map({
     if (!map) return;
 
     // Remove old markers
-    activeMarkersRef.current.forEach(marker => marker.remove());
+    activeMarkersRef.current.forEach((marker) => marker.remove());
     activeMarkersRef.current = [];
 
     // Add new markers
     markers.forEach((markerData) => {
-      // Create HTML element for custom styled marker
       const el = document.createElement('div');
       el.className = 'custom-marker-wrapper';
-      
-      // Outer active ring
+
       if (markerData.isActive) {
         el.innerHTML = `
           <div style="position: relative; width: 24px; height: 24px; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;">
@@ -148,25 +156,29 @@ export default function Map({
       }
 
       el.addEventListener('click', () => {
-        if (onMarkerClick) {
-          onMarkerClick(markerData.id);
-        }
+        onMarkerClickRef.current?.(markerData.id);
       });
 
       const mapMarker = new maplibregl.Marker({ element: el })
         .setLngLat(markerData.lngLat)
         .addTo(map);
 
-      // Add popup on hover/click if popupText exists
       if (markerData.popupText) {
+        const popupEl = document.createElement('div');
+        popupEl.style.color = '#0a0a0c';
+        popupEl.style.fontFamily = 'monospace';
+        popupEl.style.fontSize = '11px';
+        popupEl.style.padding = '2px 4px';
+        popupEl.style.fontWeight = 'bold';
+        popupEl.textContent = markerData.popupText;
         const popup = new maplibregl.Popup({ offset: 15, closeButton: false })
-          .setHTML(`<div style="color: black; font-family: monospace; font-size: 11px; padding: 2px; font-weight: bold;">${markerData.popupText}</div>`);
+          .setDOMContent(popupEl);
         mapMarker.setPopup(popup);
       }
 
       activeMarkersRef.current.push(mapMarker);
     });
-  }, [markers, onMarkerClick]);
+  }, [markers]);
 
   return (
     <div

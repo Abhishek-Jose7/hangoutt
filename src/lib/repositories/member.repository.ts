@@ -1,5 +1,5 @@
 import { db, safeTransaction } from '../db/client';
-import { groupMembers, users } from '../db/schema';
+import { groupMembers, groups, users } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 
 export type GroupMember = typeof groupMembers.$inferSelect;
@@ -98,8 +98,13 @@ export const memberRepository = {
   },
 
   async transferOwnership(groupId: string, currentOwnerId: string, newOwnerId: string): Promise<void> {
-    // Atomically swap roles inside a transaction
+    // Atomically swap creator and admin roles inside a transaction
     await safeTransaction(async (tx: any) => {
+      await tx
+        .update(groups)
+        .set({ creatorId: newOwnerId, updatedAt: new Date().toISOString() })
+        .where(eq(groups.id, groupId));
+
       await tx
         .update(groupMembers)
         .set({ role: 'MEMBER' })

@@ -41,19 +41,27 @@ export async function createGroup(rawInput: unknown): ActionResponse<any> {
 
 export async function updateGroup(rawInput: unknown): ActionResponse<any> {
   try {
-    if (isHangoutApiConfigured()) {
-      throw new ValidationError('Group updates are not available through the D1 Worker API yet.');
-    }
-
-    const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
-    const user = await getCurrentUser();
     const parsed = updateGroupSchema.safeParse(rawInput);
     if (!parsed.success) {
       throw new ValidationError('Validation failed', parsed.error.flatten());
     }
 
-    const { groupService } = await import('@/lib/services/group.service');
     const { groupId, ...fields } = parsed.data;
+    if (isHangoutApiConfigured()) {
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}`, {
+        method: 'PATCH',
+        body: { clerkId: user.clerkId, ...fields },
+      });
+      if (!response.success) return response;
+      revalidatePath(`/groups/${groupId}`);
+      revalidatePath('/groups');
+      return response;
+    }
+
+    const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
+    const user = await getCurrentUser();
+    const { groupService } = await import('@/lib/services/group.service');
     const updated = await groupService.updateGroup(user.id, groupId, fields);
 
     revalidatePath(`/groups/${groupId}`);
@@ -67,7 +75,13 @@ export async function updateGroup(rawInput: unknown): ActionResponse<any> {
 export async function deleteGroup(groupId: string): ActionResponse<{ success: boolean }> {
   try {
     if (isHangoutApiConfigured()) {
-      throw new ValidationError('Deleting groups is not available through the D1 Worker API yet.');
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}?clerkId=${encodeURIComponent(user.clerkId)}`, {
+        method: 'DELETE',
+      });
+      if (!response.success) return response;
+      revalidatePath('/groups');
+      return apiResponse.success({ success: true });
     }
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
@@ -85,7 +99,15 @@ export async function deleteGroup(groupId: string): ActionResponse<{ success: bo
 export async function archiveGroup(groupId: string): ActionResponse<{ success: boolean }> {
   try {
     if (isHangoutApiConfigured()) {
-      throw new ValidationError('Archiving groups is not available through the D1 Worker API yet.');
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}/archive`, {
+        method: 'PATCH',
+        body: { clerkId: user.clerkId },
+      });
+      if (!response.success) return response;
+      revalidatePath(`/groups/${groupId}`);
+      revalidatePath('/groups');
+      return apiResponse.success({ success: true });
     }
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
@@ -165,13 +187,8 @@ export async function getGroupDetailsAction(groupId: string): ActionResponse<any
 
     const group = await groupService.getGroupDetails(user.id, groupId);
     const members = await memberRepository.getMembersWithUserDetails(groupId);
-    
-    // Force all members to be present for the outing
-    members.forEach((m) => {
-      m.isPresent = 1;
-    });
 
-    const presentMembers = members;
+    const presentMembers = members.filter((m) => m.isPresent === 1);
     const presentUserIds = presentMembers.map(m => m.userId);
 
     const budgets = await budgetRepository.getGroupBudgets(groupId);

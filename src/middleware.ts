@@ -5,12 +5,16 @@ import { isAdminEmail } from '@/lib/auth/adminEmails';
 // Define public routes that do not require authentication
 const isPublicRoute = createRouteMatcher([
   '/',
+  '/map(.*)',
+  '/privacy',
+  '/terms',
   '/join(.*)',
   '/sign-in(.*)',
   '/sign-up(.*)',
   '/api/health/db',
   '/api/webhooks/clerk(.*)',
   '/api/places/photo(.*)',
+  '/api/places/venue-photo(.*)',
   '/share/(.*)',
   '/api/share/(.*)',
 ]);
@@ -57,7 +61,7 @@ export default clerkMiddleware(async (auth, req) => {
 export const config = {
   matcher: [
     // Skip Next.js internals and all static files, unless found in search params
-    '/((?!_next|[^?]*\\.(?:html|css|js(?!on)|jpeg|jpg|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
+    '/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|avif|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
     // Always run for API routes
     '/(api|trpc)(.*)',
   ],

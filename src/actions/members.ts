@@ -51,7 +51,14 @@ export async function joinGroup(rawInput: unknown): ActionResponse<any> {
 export async function leaveGroup(groupId: string): ActionResponse<{ success: boolean }> {
   try {
     if (isHangoutApiConfigured()) {
-      throw new ValidationError('Leaving groups is not available through the D1 Worker API yet.');
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}/leave`, {
+        method: 'POST',
+        body: { clerkId: user.clerkId },
+      });
+      if (!response.success) return response;
+      revalidatePath('/groups');
+      return apiResponse.success({ success: true });
     }
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
@@ -69,7 +76,13 @@ export async function leaveGroup(groupId: string): ActionResponse<{ success: boo
 export async function removeMember(groupId: string, targetUserId: string): ActionResponse<{ success: boolean }> {
   try {
     if (isHangoutApiConfigured()) {
-      throw new ValidationError('Removing members is not available through the D1 Worker API yet.');
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}/members/${encodeURIComponent(targetUserId)}?clerkId=${encodeURIComponent(user.clerkId)}`, {
+        method: 'DELETE',
+      });
+      if (!response.success) return response;
+      revalidatePath(`/groups/${groupId}`);
+      return apiResponse.success({ success: true });
     }
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
@@ -87,7 +100,14 @@ export async function removeMember(groupId: string, targetUserId: string): Actio
 export async function transferOwnership(groupId: string, newOwnerId: string): ActionResponse<{ success: boolean }> {
   try {
     if (isHangoutApiConfigured()) {
-      throw new ValidationError('Transferring ownership is not available through the D1 Worker API yet.');
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}/transfer-ownership`, {
+        method: 'POST',
+        body: { clerkId: user.clerkId, newAdminUserId: newOwnerId },
+      });
+      if (!response.success) return response;
+      revalidatePath(`/groups/${groupId}`);
+      return apiResponse.success({ success: true });
     }
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');

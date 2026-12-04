@@ -47,6 +47,7 @@ export async function generatePlan(groupId: string, options: string[] = []): Act
     // Call service to run calculation and persist plans
     const result = await plannerService.generatePlan(user.id, groupId, options, {
       ip,
+      clerkId: user.clerkId,
       email: (user as any).email,
     });
 
@@ -63,7 +64,9 @@ export async function getPlansForGroupAction(groupId: string): ActionResponse<an
     let plansList: any[] = [];
 
     if (isHangoutApiConfigured()) {
-      const response = await hangoutApi<any>(`/groups/${groupId}/plans`);
+      const { getCurrentApiUser } = await import('@/lib/cloudflare/hangoutApi');
+      const user = await getCurrentApiUser();
+      const response = await hangoutApi<any>(`/groups/${groupId}/plans?clerkId=${encodeURIComponent(user.clerkId)}`);
       if (!response.success) {
         throw new Error(response.error?.message || 'Failed to fetch plans from D1');
       }
@@ -81,23 +84,6 @@ export async function getPlansForGroupAction(groupId: string): ActionResponse<an
       }
 
       plansList = await planRepository.getPlansForGroup(groupId);
-
-      // Increment timesViewed locally for the places
-      try {
-        const { db } = await import('@/lib/db/client');
-        const { sql } = await import('drizzle-orm');
-        const uniqueVenueIds = Array.from(new Set(plansList.flatMap((p: any) => p.slots.map((s: any) => s.venueId)).filter((id: any) => id && !id.startsWith('fb_') && !id.startsWith('fallback_'))));
-        for (const venueId of uniqueVenueIds) {
-          await db.run(sql`
-            INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-            VALUES (${venueId}, 0, 1, 0, 0)
-            ON CONFLICT(place_id)
-            DO UPDATE SET times_viewed = times_viewed + 1
-          `);
-        }
-      } catch (err) {
-        console.error('Failed to increment local timesViewed:', err);
-      }
     }
 
     return apiResponse.success(plansList);

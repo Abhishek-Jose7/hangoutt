@@ -1,94 +1,141 @@
-'use client';
-
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
+import MapExplorerClient, { type CatalogMapVenue } from '@/components/MapExplorerClient';
+import { isHangoutApiConfigured, hangoutApi } from '@/lib/cloudflare/hangoutApi';
 
-// Use dynamic import with ssr: false to prevent window is not defined errors during build / SSR.
-const Map = dynamic(() => import('@/components/Map'), {
-  ssr: false,
-  loading: () => (
-    <div className="w-full h-[600px] flex flex-col items-center justify-center bg-stone-950 border border-stone-850 rounded-xl">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#DC143C] mb-2" />
-      <span className="text-stone-500 font-mono text-[10px] uppercase tracking-widest">Loading Interactive Map...</span>
-    </div>
-  ),
-});
+export const dynamic = 'force-dynamic';
 
-export default function MapPage() {
+async function loadExplorerVenues(): Promise<CatalogMapVenue[]> {
+  if (isHangoutApiConfigured()) {
+    try {
+      const res = await hangoutApi<{ success: boolean; data?: any[] }>('/internal/places/by-zone', {
+        method: 'POST',
+        body: { lat: 19.076, lng: 72.8777, radiusKm: 30 },
+      });
+      if (res?.success && Array.isArray(res.data)) {
+        return res.data
+          .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+          .slice(0, 60)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            category: String(p.category || 'VENUE'),
+            address: p.address || '',
+            lat: Number(p.lat),
+            lng: Number(p.lng),
+            rating: p.rating ?? null,
+          }));
+      }
+    } catch (err) {
+      console.error('[MapPage] Failed to load venues from D1 Worker:', err);
+    }
+  }
+
+  try {
+    const { db } = await import('@/lib/db/client');
+    const { places, placeCategories, placeScores } = await import('@/lib/db/schema');
+    const { and, desc, eq } = await import('drizzle-orm');
+
+    const rows = await db
+      .select({
+        id: places.id,
+        name: places.name,
+        address: places.address,
+        lat: places.lat,
+        lng: places.lng,
+        rating: places.rating,
+        category: placeCategories.category,
+      })
+      .from(places)
+      .leftJoin(placeCategories, eq(placeCategories.placeId, places.id))
+      .leftJoin(placeScores, eq(placeScores.placeId, places.id))
+      .where(and(eq(places.isHidden, 0), eq(places.businessStatus, 'OPERATIONAL')))
+      .orderBy(desc(places.isFeatured), desc(placeScores.overall), desc(places.reviewCount))
+      .limit(120);
+
+    const seen = new Set<string>();
+    const out: CatalogMapVenue[] = [];
+    for (const r of rows) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      out.push({
+        id: r.id,
+        name: r.name,
+        category: r.category || 'CAFE',
+        address: r.address || '',
+        lat: Number(r.lat),
+        lng: Number(r.lng),
+        rating: r.rating ?? null,
+      });
+      if (out.length >= 60) break;
+    }
+    return out;
+  } catch (err) {
+    console.error('[MapPage] Failed to load venues from SQLite:', err);
+    return [];
+  }
+}
+
+export default async function MapPage() {
+  const venues = await loadExplorerVenues();
+
   return (
     <main className="min-h-screen bg-[#0A0A0C] text-white flex flex-col">
-      {/* Header */}
-      <header className="border-b border-stone-900/60 bg-stone-950/40 backdrop-blur-md sticky top-0 z-50 px-8 py-5 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Link 
+      <header className="border-b border-stone-900/60 bg-stone-950/60 backdrop-blur-md sticky top-0 z-50 px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+          <Link
             href="/"
             className="flex items-center gap-2 text-stone-400 hover:text-white transition-all text-xs font-mono font-bold uppercase tracking-widest border border-stone-850 bg-stone-950/50 hover:bg-stone-900 rounded-lg px-3.5 py-2"
           >
-            <ArrowLeft className="h-4 w-4 text-[#DC143C]" /> Back to Home
+            <ArrowLeft className="h-4 w-4 text-[#DC143C]" /> Back
           </Link>
           <div>
-            <h1 className="font-heading text-lg font-bold tracking-widest text-white uppercase leading-none">Interactive Map</h1>
-            <p className="font-mono text-[9px] tracking-wider text-neutral-500 uppercase mt-1">MapLibre GL JS integration centered on Mumbai</p>
+            <h1 className="font-heading text-lg font-bold tracking-widest text-white uppercase leading-none">
+              Interactive Map
+            </h1>
+            <p className="font-mono text-[9px] tracking-wider text-neutral-500 uppercase mt-1">
+              Mumbai, Navi Mumbai &amp; Thane Venue Catalog ({venues.length} featured spots)
+            </p>
           </div>
         </div>
         <div className="font-mono text-[9px] text-[#00E5A0] bg-[#00E5A0]/10 border border-[#00E5A0]/20 px-3 py-1 rounded-md uppercase tracking-wider font-bold">
-          System Operational
+          Live Catalog
         </div>
       </header>
 
-      {/* Map Container */}
-      <section className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 flex flex-col gap-6">
+      <section className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:p-8 flex flex-col gap-6">
         <div className="flex flex-col gap-2">
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#DC143C] font-mono">
             [ Geographic Telemetry ]
           </span>
           <h2 className="text-3xl font-heading font-normal italic tracking-wide text-white">
-            Mumbai Explorer
+            Mumbai, Navi Mumbai &amp; Thane Explorer
           </h2>
           <p className="text-stone-400 font-sans font-light text-sm max-w-2xl leading-relaxed">
-            This map is fully interactive, responsive, and renders high-fidelity vector-driven layers using MapLibre GL JS and OpenStreetMap tiles. Centered at longitude 72.8777, latitude 19.076.
+            Explore curated hangout venues from our active regional catalog across South Mumbai, the suburbs, Navi Mumbai, and Thane. Click any marker to inspect details.
           </p>
         </div>
 
-        {/* The Reusable Map Component */}
-        <div className="w-full flex-1 min-h-[500px] h-[60vh]">
-          <Map 
-            center={[72.8777, 19.076]} 
-            zoom={12} 
-            height="100%" 
-            width="100%" 
-            markers={[
-              { id: 'center', lngLat: [72.8777, 19.076], popupText: "Mumbai Center", isActive: true },
-              { id: 'cafe-01', lngLat: [72.8295, 19.0596], popupText: "Saint's Dark Coffee, Bandra West" },
-              { id: 'cafe-02', lngLat: [72.8478, 19.0178], popupText: "Balzac's Roasters Coffee, Worli" },
-              { id: 'cafe-03', lngLat: [72.8382, 18.9309], popupText: "Pergamum Cafe Shop, Fort" },
-              { id: 'rest-01', lngLat: [72.8285, 19.0024], popupText: "The Bombay Canteen, Lower Parel" },
-              { id: 'rest-02', lngLat: [72.8330, 18.9300], popupText: "Trishna Restaurant, Kala Ghoda" }
-            ]}
-          />
-        </div>
+        <MapExplorerClient venues={venues} />
 
-        {/* Legend / Info card */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 font-mono text-xs mt-2">
           <div className="bg-stone-950/45 border border-stone-900/60 p-4 rounded-xl backdrop-blur-md">
-            <h3 className="font-bold text-white uppercase tracking-wider mb-2 text-[#DC143C]">Center Coordinate</h3>
+            <h3 className="font-bold uppercase tracking-wider mb-2 text-[#DC143C]">Regional Coverage</h3>
             <p className="text-neutral-400 font-light text-[11px] leading-relaxed">
-              Mumbai Centroid:<br />
-              Lng: 72.8777<br />
-              Lat: 19.076
+              Mumbai • Navi Mumbai • Thane<br />
+              Bounds: 18.80°N – 19.50°N, 72.60°E – 73.30°E
             </p>
           </div>
           <div className="bg-stone-950/45 border border-stone-900/60 p-4 rounded-xl backdrop-blur-md">
-            <h3 className="font-bold text-white uppercase tracking-wider mb-2 text-[#00E5A0]">OpenStreetMap Tiles</h3>
+            <h3 className="font-bold uppercase tracking-wider mb-2 text-[#00E5A0]">Catalog Driven</h3>
             <p className="text-neutral-400 font-light text-[11px] leading-relaxed">
-              Powered by MapLibre GL JS using standard OpenStreetMap raster tiles rendered on the client with customized styling markers.
+              Pins load directly from verified catalog rows ranked by overall quality score and featured curation.
             </p>
           </div>
           <div className="bg-stone-950/45 border border-stone-900/60 p-4 rounded-xl backdrop-blur-md">
-            <h3 className="font-bold text-white uppercase tracking-wider mb-2 text-[#DC143C]">Interactive Controls</h3>
+            <h3 className="font-bold uppercase tracking-wider mb-2 text-[#DC143C]">Interactive Controls</h3>
             <p className="text-neutral-400 font-light text-[11px] leading-relaxed">
-              Drag to pan the viewport. Use mouse scroll wheel to zoom or use the top-right controls to adjust zoom and orientation.
+              Drag to pan, scroll to zoom, and click markers to inspect category and rating metadata.
             </p>
           </div>
         </div>

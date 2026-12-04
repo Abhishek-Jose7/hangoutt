@@ -317,11 +317,12 @@ export const groupService = {
     }
 
     const members = await memberRepository.getMembersWithUserDetails(groupId);
-    if (members.length === 0) return false;
+    const presentMembers = members.filter((m) => m.isPresent === 1);
+    if (presentMembers.length === 0) return false;
 
-    const activeUserIds = members.map((m) => m.userId);
+    const activeUserIds = presentMembers.map((m) => m.userId);
 
-    // Check which members have submitted both a budget and a location
+    // Check which present members have submitted both a budget and a location
     const [groupBudgets, groupLocations] = await Promise.all([
       budgetRepository.getGroupBudgets(groupId),
       locationRepository.getGroupLocations(groupId),
@@ -331,10 +332,12 @@ export const groupService = {
       (id) => groupBudgets.some((b) => b.userId === id) && groupLocations.some((l) => l.userId === id)
     ).length;
 
-    const isReady = submittedCount >= members.length;
+    const isReady = submittedCount >= presentMembers.length;
 
     if (isReady && group.status === 'COLLECTING_DETAILS') {
       await groupRepository.update(groupId, { status: 'READY_TO_GENERATE' });
+    } else if (!isReady && group.status === 'READY_TO_GENERATE') {
+      await groupRepository.update(groupId, { status: 'COLLECTING_DETAILS' });
     }
 
     return isReady;
@@ -352,6 +355,11 @@ export function validateStatusTransition(currentStatus: string, nextStatus: stri
 
   // Allow fallback from GENERATING to READY_TO_GENERATE on failure
   if (currentStatus === 'GENERATING' && nextStatus === 'READY_TO_GENERATE') {
+    return;
+  }
+
+  // Allow reversion from READY_TO_GENERATE to COLLECTING_DETAILS when new member joins or presence changes
+  if (currentStatus === 'READY_TO_GENERATE' && nextStatus === 'COLLECTING_DETAILS') {
     return;
   }
 

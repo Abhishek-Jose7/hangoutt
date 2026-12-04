@@ -600,6 +600,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-09-24T09:27:54.439Z"
+    },
+    {
+      "id": "3d37bf2c-e4a6-45d7-99f2-8d8309f5a661",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "heh",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"src/app/(app)/groups/[id]/page.tsx\",\"src/lib/services/planner.service.ts\",\"wrangler.jsonc\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-09-25T06:20:43.317Z"
     }
   ]
 }

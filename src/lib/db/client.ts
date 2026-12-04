@@ -8,6 +8,8 @@ import * as schema from './schema';
 export type DbClient = ReturnType<typeof drizzleBetterSqlite<typeof schema>> | ReturnType<typeof drizzleD1<typeof schema>>;
 
 let dbInstance: any = null;
+let sqliteInstance: InstanceType<typeof Database> | null = null;
+let sqliteTxQueue: Promise<unknown> = Promise.resolve();
 
 function resolveLocalDbPath(): string {
   const configuredPath = process.env.DB_LOCAL_PATH;
@@ -82,9 +84,11 @@ export function getDb(): DbClient {
   } catch {}
 
   const sqlite = new Database(dbPath);
+  sqliteInstance = sqlite;
 
   // Performance optimization for SQLite
   try {
+    sqlite.pragma('foreign_keys = ON');
     sqlite.pragma('journal_mode = WAL');
     sqlite.pragma('synchronous = NORMAL');
   } catch {
@@ -108,12 +112,33 @@ export const db: any = new Proxy(
 );
 
 export async function safeTransaction<T>(callback: (tx: any) => Promise<T> | T): Promise<T> {
+  const realDb = getDb();
   const d1Binding = (process.env as any).DB;
   if (d1Binding && typeof d1Binding.prepare === 'function') {
-    return await db.transaction(callback);
+    return await (realDb as any).transaction(callback);
   }
-  // Fallback for better-sqlite3: execute the callback directly with db (synchronously/sequentially)
-  return await callback(db);
+  const sqlite = sqliteInstance;
+  if (!sqlite) {
+    return await callback(realDb);
+  }
+  // Serialize local SQLite multi-step transactions through an in-process mutex
+  // so async Drizzle callbacks run atomically inside BEGIN IMMEDIATE / COMMIT.
+  const run = async (): Promise<T> => {
+    sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await callback(realDb);
+      sqlite.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        if (sqlite.inTransaction) sqlite.exec('ROLLBACK');
+      } catch {}
+      throw err;
+    }
+  };
+  const next = sqliteTxQueue.then(run, run);
+  sqliteTxQueue = next.catch(() => undefined);
+  return next;
 }
 
 export * as schema from './schema';

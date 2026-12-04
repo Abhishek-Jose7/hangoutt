@@ -5,10 +5,29 @@ import { ActionResponse } from '@/lib/types/api.types';
 import { getCurrentApiUser, hangoutApi, isHangoutApiConfigured } from '@/lib/cloudflare/hangoutApi';
 import { isAdminEmail } from '@/lib/auth/adminEmails';
 
+async function getAuthenticatedEmail(): Promise<string | null> {
+  if (isHangoutApiConfigured()) {
+    const user = await getCurrentApiUser();
+    return user.email ?? null;
+  }
+  const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
+  const user = await getCurrentUser();
+  return user.email ?? null;
+}
+
 async function checkAdminAuth() {
-  const user = await getCurrentApiUser();
-  if (!isAdminEmail(user.email)) {
+  const email = await getAuthenticatedEmail();
+  if (!isAdminEmail(email)) {
     throw new Error('Forbidden: Administrative privileges required.');
+  }
+}
+
+export async function checkIsAdminAction(): ActionResponse<{ isAdmin: boolean }> {
+  try {
+    const email = await getAuthenticatedEmail();
+    return apiResponse.success({ isAdmin: isAdminEmail(email) });
+  } catch {
+    return apiResponse.success({ isAdmin: false });
   }
 }
 
@@ -136,6 +155,99 @@ function rCategoryToVibe(cat: string): string {
   return cat;
 }
 
+export interface AdminPlacesPageParams {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  category?: string;
+  visibility?: 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED';
+  sort?: 'name' | 'rating' | 'reviews' | 'overall';
+}
+
+export async function getAdminPlacesPaginated(
+  params: AdminPlacesPageParams = {}
+): ActionResponse<{ items: any[]; total: number; page: number; pageSize: number; totalPages: number }> {
+  try {
+    await checkAdminAuth();
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.max(1, Math.min(200, params.pageSize ?? 50));
+    const q = (params.q ?? '').trim();
+    const category = (params.category ?? 'ALL').trim().toUpperCase();
+    const visibility = (params.visibility ?? 'ALL').toUpperCase() as 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED';
+    const sort = params.sort ?? 'name';
+
+    if (isHangoutApiConfigured()) {
+      const qs = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+        q,
+        category,
+        visibility,
+        sort,
+      });
+      const res = await hangoutApi<{
+        success: boolean;
+        data?: any[];
+        meta?: { total: number; page: number; pageSize: number; totalPages: number };
+        error?: { code: string; message: string };
+      }>(`/api/admin/places?${qs.toString()}`);
+      if (!res.success) {
+        return { success: false, error: res.error || { code: 'API_ERROR', message: 'Failed to load places' } };
+      }
+      const items = res.data ?? [];
+      const meta = res.meta ?? { total: items.length, page, pageSize, totalPages: 1 };
+      return apiResponse.success({ items, ...meta });
+    }
+
+    const fullRes = await getAdminPlaces();
+    if (!fullRes.success) return fullRes as any;
+
+    let filtered = fullRes.data;
+    const lowerQ = q.toLowerCase();
+    if (lowerQ) {
+      filtered = filtered.filter((p) =>
+        String(p.name || '').toLowerCase().includes(lowerQ) ||
+        String(p.address || '').toLowerCase().includes(lowerQ) ||
+        String(p.zoneName || '').toLowerCase().includes(lowerQ)
+      );
+    }
+    if (category && category !== 'ALL') {
+      filtered = filtered.filter((p) =>
+        String(p.categories || '').toUpperCase().split(',').map((s) => s.trim()).includes(category)
+      );
+    }
+    if (visibility === 'HIDDEN') {
+      filtered = filtered.filter((p) => p.isHidden === 1);
+    } else if (visibility === 'VISIBLE') {
+      filtered = filtered.filter((p) => p.isHidden === 0);
+    } else if (visibility === 'FEATURED') {
+      filtered = filtered.filter((p) => p.isFeatured === 1);
+    }
+
+    if (sort === 'rating') {
+      filtered = [...filtered].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    } else if (sort === 'reviews') {
+      filtered = [...filtered].sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
+    } else if (sort === 'overall') {
+      filtered = [...filtered].sort((a, b) => (b.overall || 0) - (a.overall || 0));
+    }
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * pageSize;
+    return apiResponse.success({
+      items: filtered.slice(start, start + pageSize),
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+    });
+  } catch (err) {
+    return apiResponse.error(err);
+  }
+}
+
 export async function curatePlaceAction(
   placeId: string,
   isFeatured: boolean | number,
@@ -194,6 +306,10 @@ export async function addPlaceAction(data: any): ActionResponse<string> {
     const address = data.address || '';
     const lat = Number(data.lat || 0);
     const lng = Number(data.lng || 0);
+    const { isWithinMumbaiRegion } = await import('@/lib/maps/geocoding');
+    if (!isWithinMumbaiRegion(lat, lng)) {
+      throw new Error('Coordinates must fall within Mumbai, Navi Mumbai, or Thane.');
+    }
     const rating = Number(data.rating || 0);
     const reviewCount = Number(data.reviewCount || 0);
     const isFeaturedVal = data.isFeatured === true || data.isFeatured === 1 ? 1 : 0;
@@ -327,6 +443,12 @@ export async function updatePlaceAction(placeId: string, data: any): ActionRespo
     const address = data.address;
     const lat = data.lat !== undefined ? Number(data.lat) : undefined;
     const lng = data.lng !== undefined ? Number(data.lng) : undefined;
+    if (lat !== undefined && lng !== undefined) {
+      const { isWithinMumbaiRegion } = await import('@/lib/maps/geocoding');
+      if (!isWithinMumbaiRegion(lat, lng)) {
+        throw new Error('Coordinates must fall within Mumbai, Navi Mumbai, or Thane.');
+      }
+    }
     const rating = data.rating !== undefined ? Number(data.rating) : undefined;
     const reviewCount = data.reviewCount !== undefined ? Number(data.reviewCount) : undefined;
     const isFeaturedVal = data.isFeatured !== undefined ? (data.isFeatured === true || data.isFeatured === 1 ? 1 : 0) : undefined;

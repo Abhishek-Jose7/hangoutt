@@ -62,7 +62,16 @@ export async function updateLocation(rawInput: unknown): ActionResponse<any> {
 
 export async function reverseGeocodeAction(lat: number, lng: number): ActionResponse<{ name: string; lat: number; lng: number }> {
   try {
-    const { getNearestStation } = await import('@/lib/maps/geocoding');
+    if (isHangoutApiConfigured()) {
+      await getCurrentApiUser();
+    } else {
+      const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
+      await getCurrentUser();
+    }
+    const { isWithinMumbaiRegion, getNearestStation } = await import('@/lib/maps/geocoding');
+    if (!isWithinMumbaiRegion(lat, lng)) {
+      throw new ValidationError('Selected coordinates are outside Mumbai, Navi Mumbai, and Thane.');
+    }
     const nearest = getNearestStation(lat, lng);
     return apiResponse.success({
       name: nearest.name,

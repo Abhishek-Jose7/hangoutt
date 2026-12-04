@@ -3,6 +3,9 @@
     "name": "hangout-api",
     "main": "workers/api.ts",
     "compatibility_date": "2026-06-07",
+    "triggers": {
+        "crons": ["0 */6 * * *"]
+    },
     "observability": {
         "enabled": true
     },

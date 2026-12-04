@@ -90,25 +90,26 @@ export default function QuickPlanPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [showFormOnMobile, setShowFormOnMobile] = useState(true);
+  const lastSeedRef = useRef<number>(1);
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const toggleTag = (tag: string) => setTags((current) => current.includes(tag)
     ? current.filter((item) => item !== tag)
     : [...current, tag]);
 
-  const buildInput = (currentSeed?: number): QuickPlanInput => ({
+  const buildInput = (seed: number): QuickPlanInput => ({
     mode, location: location.trim(), headcount, budget, perPerson, tags,
     outingDate: outingDate || undefined, outingTime: outingTime || undefined,
-    seed: currentSeed ?? Math.floor(Math.random() * 1000000),
+    seed,
   });
 
   async function generate(isReRoll = false) {
     if (!location.trim()) {
-      toast.error('Add a neighbourhood, landmark, or place first.');
+      toast.error('Add a neighbourhood, landmark, or place in Mumbai, Navi Mumbai, or Thane.');
       return;
     }
     setLoading(true);
-    const runSeed = isReRoll ? Math.floor(Math.random() * 1000000) : Date.now();
+    const runSeed = isReRoll ? (lastSeedRef.current = (lastSeedRef.current * 16807) % 2147483647) : lastSeedRef.current;
     try {
       const result = await generateQuickPlanAction(buildInput(runSeed));
       if (!result.success) {
@@ -138,7 +139,7 @@ export default function QuickPlanPage() {
   async function save(plan: any) {
     setSavingId(plan.id);
     try {
-      const result = await saveQuickPlanAction(plan, buildInput());
+      const result = await saveQuickPlanAction(plan, buildInput(lastSeedRef.current));
       if (!result.success) {
         toast.error(result.error?.message || 'Could not save plan.');
         return;
@@ -215,7 +216,21 @@ export default function QuickPlanPage() {
                   placeholder={MODES[mode].placeholder}
                   className="mt-2.5 w-full rounded-xl border border-white/15 bg-transparent px-3 py-2.5 text-xs text-white placeholder:text-neutral-600 focus:border-[#DC143C] focus:outline-none"
                 />
-                <p className="mt-1.5 text-[11px] text-neutral-500">{MODES[mode].hint}</p>
+                {mode === 'AREA' && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {['Bandra', 'Colaba', 'Powai', 'Lower Parel', 'Thane', 'Vashi', 'Kharghar'].map((area) => (
+                      <button
+                        key={area}
+                        type="button"
+                        onClick={() => setLocation(area)}
+                        className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-neutral-300 hover:border-[#DC143C]/60 hover:text-white transition"
+                      >
+                        {area}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-1.5 text-[11px] text-neutral-500">{MODES[mode].hint} (Mumbai, Navi Mumbai &amp; Thane)</p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

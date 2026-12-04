@@ -11,8 +11,8 @@ export default function LoadingState({
 }: LoadingStateProps) {
   const content = (
     <div className="flex flex-col items-center justify-center p-8 gap-3 text-center">
-      <Loader2 className="h-8 w-8 animate-spin text-rose-700" />
-      <p className="text-sm font-medium text-slate-500">{message}</p>
+      <Loader2 className="h-8 w-8 animate-spin text-[#DC143C]" />
+      <p className="text-sm font-medium text-stone-400">{message}</p>
     </div>
   );
 

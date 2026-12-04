@@ -11,6 +11,7 @@ export const users = sqliteTable('users', {
   preferredBudgetMin: integer('preferred_budget_min').default(0),
   preferredBudgetMax: integer('preferred_budget_max').default(100000),
   favoriteActivities: text('favorite_activities'), // Comma-separated or JSON list of VenueCategory enums
+  preferredTravelRadiusKm: integer('preferred_travel_radius_km').default(15),
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
@@ -260,15 +261,11 @@ export const votes = sqliteTable('votes', {
   uniqueGroupUserVote: uniqueIndex('votes_group_user_idx').on(table.groupId, table.userId),
 }));
 
-// 12. Outing History Table
+// 12. Outing History Table (snapshots outlive deleted groups/plans; supports QUICK outings)
 export const history = sqliteTable('history', {
   id: text('id').primaryKey(), // UUID
-  groupId: text('group_id')
-    .notNull()
-    .references(() => groups.id),
-  planId: text('plan_id')
-    .notNull()
-    .references(() => plans.id),
+  groupId: text('group_id').notNull(),
+  planId: text('plan_id').notNull(),
   outingDate: text('outing_date').notNull(),
   groupName: text('group_name').notNull(),
   planName: text('plan_name').notNull(),
@@ -284,6 +281,8 @@ export const history = sqliteTable('history', {
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   groupIdx: index('history_group_idx').on(table.groupId),
+  sourceGroupIdx: index('history_source_group_idx').on(table.source, table.groupId),
+  createdIdx: index('history_created_idx').on(table.createdAt),
 }));
 
 // 13. Member Travel Metrics Table
@@ -347,6 +346,7 @@ export const places = sqliteTable('places', {
 }, (table) => ({
   imageUrlIdx: index('places_image_url_idx').on(table.imageUrl),
   sourcePlaceIdIdx: index('places_source_place_id_idx').on(table.sourcePlaceId),
+  geoVisibilityIdx: index('places_geo_visibility_idx').on(table.isHidden, table.businessStatus, table.lat, table.lng),
 }));
 
 // 16. Place Categories Table
@@ -498,6 +498,7 @@ export const venueFeedback = sqliteTable('venue_feedback', {
 }, (table) => ({
   placeIdx: index('venue_feedback_place_idx').on(table.placeId),
   historyIdx: index('venue_feedback_history_idx').on(table.historyId),
+  uniqueUserHistoryPlace: uniqueIndex('venue_feedback_unique_idx').on(table.userId, table.historyId, table.placeId),
 }));
 
 // 28. Itinerary Feedback Table (post-outing user rating for the whole plan)

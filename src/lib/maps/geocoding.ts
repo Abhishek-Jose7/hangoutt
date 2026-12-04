@@ -1,4 +1,5 @@
 import 'server-only';
+import { MUMBAI_ZONES } from '../algorithms/zoneSelection';
 import { ValidationError } from '../errors';
 
 export interface GeocodingResult {
@@ -7,63 +8,121 @@ export interface GeocodingResult {
   formattedAddress: string;
 }
 
+export function isWithinMumbaiRegion(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 18.80 && lat <= 19.50 && lng >= 72.60 && lng <= 73.30;
+}
+
+const EXTRA_MUMBAI_HUBS: Array<{ keyword: string; lat: number; lng: number; formattedAddress: string }> = [
+  { keyword: 'kala ghoda', lat: 18.9281, lng: 72.8323, formattedAddress: 'Kala Ghoda, Fort, Mumbai, Maharashtra, India' },
+  { keyword: 'nariman point', lat: 18.9256, lng: 72.8242, formattedAddress: 'Nariman Point, Mumbai, Maharashtra, India' },
+  { keyword: 'cuffe parade', lat: 18.9136, lng: 72.8213, formattedAddress: 'Cuffe Parade, Mumbai, Maharashtra, India' },
+  { keyword: 'marine drive', lat: 18.9438, lng: 72.8232, formattedAddress: 'Marine Drive, Mumbai, Maharashtra, India' },
+  { keyword: 'girgaon', lat: 18.9543, lng: 72.8126, formattedAddress: 'Girgaon, Mumbai, Maharashtra, India' },
+  { keyword: 'chowpatty', lat: 18.9543, lng: 72.8126, formattedAddress: 'Girgaon Chowpatty, Mumbai, Maharashtra, India' },
+  { keyword: 'malabar hill', lat: 18.9548, lng: 72.7985, formattedAddress: 'Malabar Hill, Mumbai, Maharashtra, India' },
+  { keyword: 'walkeshwar', lat: 18.9488, lng: 72.7966, formattedAddress: 'Walkeshwar, Mumbai, Maharashtra, India' },
+  { keyword: 'breach candy', lat: 18.9722, lng: 72.8055, formattedAddress: 'Breach Candy, Mumbai, Maharashtra, India' },
+  { keyword: 'kemps corner', lat: 18.9636, lng: 72.8049, formattedAddress: 'Kemps Corner, Mumbai, Maharashtra, India' },
+  { keyword: 'peddar road', lat: 18.9690, lng: 72.8085, formattedAddress: 'Pedder Road, Mumbai, Maharashtra, India' },
+  { keyword: 'tardeo', lat: 18.9718, lng: 72.8142, formattedAddress: 'Tardeo, Mumbai, Maharashtra, India' },
+  { keyword: 'worli sea face', lat: 19.0093, lng: 72.8154, formattedAddress: 'Worli Sea Face, Mumbai, Maharashtra, India' },
+  { keyword: 'parel', lat: 19.0095, lng: 72.8380, formattedAddress: 'Parel, Mumbai, Maharashtra, India' },
+  { keyword: 'lalbaug', lat: 18.9912, lng: 72.8384, formattedAddress: 'Lalbaug, Mumbai, Maharashtra, India' },
+  { keyword: 'shivaji park', lat: 19.0270, lng: 72.8385, formattedAddress: 'Shivaji Park, Dadar, Mumbai, Maharashtra, India' },
+  { keyword: 'bandra kurla complex', lat: 19.0660, lng: 72.8668, formattedAddress: 'Bandra Kurla Complex (BKC), Mumbai, Maharashtra, India' },
+  { keyword: 'pali hill', lat: 19.0605, lng: 72.8266, formattedAddress: 'Pali Hill, Bandra West, Mumbai, Maharashtra, India' },
+  { keyword: 'carter road', lat: 19.0695, lng: 72.8235, formattedAddress: 'Carter Road, Bandra West, Mumbai, Maharashtra, India' },
+  { keyword: 'bandstand', lat: 19.0445, lng: 72.8195, formattedAddress: 'Bandstand, Bandra West, Mumbai, Maharashtra, India' },
+  { keyword: 'lokhandwala', lat: 19.1430, lng: 72.8240, formattedAddress: 'Lokhandwala Complex, Andheri West, Mumbai, Maharashtra, India' },
+  { keyword: 'oshiwara', lat: 19.1489, lng: 72.8325, formattedAddress: 'Oshiwara, Andheri West, Mumbai, Maharashtra, India' },
+  { keyword: 'veera desai', lat: 19.1319, lng: 72.8325, formattedAddress: 'Veera Desai Road, Andheri West, Mumbai, Maharashtra, India' },
+  { keyword: 'chakala', lat: 19.1112, lng: 72.8615, formattedAddress: 'Chakala, Andheri East, Mumbai, Maharashtra, India' },
+  { keyword: 'marol', lat: 19.1190, lng: 72.8825, formattedAddress: 'Marol, Andheri East, Mumbai, Maharashtra, India' },
+  { keyword: 'saki naka', lat: 19.1038, lng: 72.8880, formattedAddress: 'Saki Naka, Andheri East, Mumbai, Maharashtra, India' },
+  { keyword: 'seepz', lat: 19.1246, lng: 72.8746, formattedAddress: 'SEEPZ, Andheri East, Mumbai, Maharashtra, India' },
+  { keyword: 'hiranandani gardens', lat: 19.1197, lng: 72.9113, formattedAddress: 'Hiranandani Gardens, Powai, Mumbai, Maharashtra, India' },
+  { keyword: 'chandivali', lat: 19.1074, lng: 72.8991, formattedAddress: 'Chandivali, Powai, Mumbai, Maharashtra, India' },
+  { keyword: 'mindspace', lat: 19.1774, lng: 72.8342, formattedAddress: 'Mindspace, Malad West, Mumbai, Maharashtra, India' },
+  { keyword: 'thakur village', lat: 19.2082, lng: 72.8732, formattedAddress: 'Thakur Village, Kandivali East, Mumbai, Maharashtra, India' },
+  { keyword: 'charkop', lat: 19.2116, lng: 72.8256, formattedAddress: 'Charkop, Kandivali West, Mumbai, Maharashtra, India' },
+  { keyword: 'ic colony', lat: 19.2452, lng: 72.8473, formattedAddress: 'I.C. Colony, Borivali West, Mumbai, Maharashtra, India' },
+  { keyword: 'ghodbunder', lat: 19.2597, lng: 72.9718, formattedAddress: 'Ghodbunder Road, Thane West, Maharashtra, India' },
+  { keyword: 'majiwada', lat: 19.2102, lng: 72.9818, formattedAddress: 'Majiwada, Thane West, Maharashtra, India' },
+  { keyword: 'hiranandani estate', lat: 19.2547, lng: 72.9825, formattedAddress: 'Hiranandani Estate, Thane West, Maharashtra, India' },
+  { keyword: 'viviana', lat: 19.2090, lng: 72.9717, formattedAddress: 'Viviana Mall Area, Thane West, Maharashtra, India' },
+  { keyword: 'upvan', lat: 19.2225, lng: 72.9565, formattedAddress: 'Upvan Lake, Thane West, Maharashtra, India' },
+  { keyword: 'naupada', lat: 19.1887, lng: 72.9722, formattedAddress: 'Naupada, Thane West, Maharashtra, India' },
+  { keyword: 'ulwe', lat: 18.9690, lng: 73.0250, formattedAddress: 'Ulwe, Navi Mumbai, Maharashtra, India' },
+  { keyword: 'kamothe', lat: 19.0170, lng: 73.0955, formattedAddress: 'Kamothe, Navi Mumbai, Maharashtra, India' },
+  { keyword: 'kalamboli', lat: 19.0338, lng: 73.1030, formattedAddress: 'Kalamboli, Navi Mumbai, Maharashtra, India' },
+  { keyword: 'taloja', lat: 19.0642, lng: 73.1235, formattedAddress: 'Taloja, Navi Mumbai, Maharashtra, India' },
+  { keyword: 'navi mumbai', lat: 19.0330, lng: 73.0297, formattedAddress: 'Navi Mumbai, Maharashtra, India' },
+  { keyword: 'chhatrapati shivaji', lat: 18.9400, lng: 72.8354, formattedAddress: 'CSMT, Mumbai, Maharashtra, India' },
+  { keyword: 'csmt', lat: 18.9400, lng: 72.8354, formattedAddress: 'CSMT, Mumbai, Maharashtra, India' },
+  { keyword: 'cst', lat: 18.9400, lng: 72.8354, formattedAddress: 'CSMT, Mumbai, Maharashtra, India' },
+  { keyword: 'mumbai airport', lat: 19.0896, lng: 72.8656, formattedAddress: 'CSMIA Airport, Andheri East, Mumbai, Maharashtra, India' },
+  { keyword: 'mumbai', lat: 19.0760, lng: 72.8777, formattedAddress: 'Mumbai, Maharashtra, India' },
+];
+
+type LookupEntry = { keyword: string; lat: number; lng: number; formattedAddress: string };
+let cachedLookupEntries: LookupEntry[] | null = null;
+
+function getLookupEntries(): LookupEntry[] {
+  if (cachedLookupEntries) return cachedLookupEntries;
+  const entries = new Map<string, LookupEntry>();
+  const add = (keyword: string, lat: number, lng: number, formattedAddress: string) => {
+    const key = keyword.trim().toLowerCase();
+    if (key.length >= 2 && !entries.has(key)) {
+      entries.set(key, { keyword: key, lat, lng, formattedAddress });
+    }
+  };
+
+  for (const hub of EXTRA_MUMBAI_HUBS) {
+    add(hub.keyword, hub.lat, hub.lng, hub.formattedAddress);
+  }
+  for (const zone of MUMBAI_ZONES) {
+    add(zone.name, zone.lat, zone.lng, `${zone.name}, Mumbai Metropolitan Region, Maharashtra, India`);
+  }
+  for (const station of RAILWAY_STATIONS) {
+    const shortName = station.name
+      .replace(/\s*\([^)]*\)/g, '')
+      .replace(/\s+Junction\s+Railway\s+Station/i, '')
+      .replace(/\s+Railway\s+Station/i, '')
+      .trim();
+    add(station.name, station.lat, station.lng, `${station.name}, Maharashtra, India`);
+    add(shortName, station.lat, station.lng, `${shortName}, Maharashtra, India`);
+  }
+
+  // Match longest place name first so e.g. "lower parel" beats "parel" and "navi mumbai" beats "mumbai".
+  cachedLookupEntries = Array.from(entries.values()).sort((a, b) => b.keyword.length - a.keyword.length);
+  return cachedLookupEntries;
+}
+
 export async function geocodeAddress(address: string): Promise<GeocodingResult> {
-  // Catalog planning is intentionally API-free. Resolve known Mumbai hubs locally;
-  // reject unknown text instead of silently moving the user to a wrong place.
   const lower = address.toLowerCase().trim();
   const coordinateMatch = lower.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
   if (coordinateMatch) {
     const lat = Number(coordinateMatch[1]);
     const lng = Number(coordinateMatch[2]);
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      return { lat, lng, formattedAddress: `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+    if (!isWithinMumbaiRegion(lat, lng)) {
+      throw new ValidationError('Hangoutt currently supports coordinates in Mumbai, Navi Mumbai, and Thane only.');
+    }
+    return { lat, lng, formattedAddress: `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+  }
+
+  for (const entry of getLookupEntries()) {
+    if (lower.includes(entry.keyword)) {
+      return {
+        lat: entry.lat,
+        lng: entry.lng,
+        formattedAddress: entry.formattedAddress,
+      };
     }
   }
 
-  if (lower.includes('dadar')) {
-    return { lat: 19.0178, lng: 72.8478, formattedAddress: 'Dadar, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('lower parel')) {
-    return { lat: 19.0034, lng: 72.8276, formattedAddress: 'Lower Parel, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('worli')) {
-    return { lat: 19.0176, lng: 72.8179, formattedAddress: 'Worli, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('juhu')) {
-    return { lat: 19.1075, lng: 72.8263, formattedAddress: 'Juhu, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('powai')) {
-    return { lat: 19.1176, lng: 72.9060, formattedAddress: 'Powai, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('borivali')) {
-    return { lat: 19.2290, lng: 72.8570, formattedAddress: 'Borivali, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('malad')) {
-    return { lat: 19.1860, lng: 72.8485, formattedAddress: 'Malad, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('colaba')) {
-    return { lat: 18.9067, lng: 72.8147, formattedAddress: 'Colaba, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('fort') || lower.includes('kala ghoda')) {
-    return { lat: 18.9322, lng: 72.8325, formattedAddress: 'Fort, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('kurla')) {
-    return { lat: 19.0607, lng: 72.8826, formattedAddress: 'Kurla, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('vashi')) {
-    return { lat: 19.0745, lng: 72.9978, formattedAddress: 'Vashi, Navi Mumbai, Maharashtra, India' };
-  } else if (lower.includes('ghatkopar')) {
-    return { lat: 19.0860, lng: 72.9082, formattedAddress: 'Ghatkopar, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('andheri')) {
-    return { lat: 19.1136, lng: 72.8697, formattedAddress: 'Andheri, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('belapur')) {
-    return { lat: 19.0180, lng: 73.0392, formattedAddress: 'Belapur, Navi Mumbai, Maharashtra, India' };
-  } else if (lower.includes('bandra')) {
-    return { lat: 19.0596, lng: 72.8295, formattedAddress: 'Bandra, Mumbai, Maharashtra, India' };
-  } else if (lower.includes('mumbai')) {
-    return { lat: 19.0760, lng: 72.8777, formattedAddress: 'Mumbai, Maharashtra, India' };
-  } else if (lower.includes('ulhasnagar')) {
-    return { lat: 19.2215, lng: 73.1644, formattedAddress: 'Ulhasnagar, Thane District, Maharashtra, India' };
-  } else if (lower.includes('panvel')) {
-    return { lat: 18.9894, lng: 73.1175, formattedAddress: 'Panvel, Navi Mumbai, Maharashtra, India' };
-  } else if (lower.includes('cst') || lower.includes('chhatrapati shivaji') || lower.includes('terminus')) {
-    return { lat: 18.9400, lng: 72.8354, formattedAddress: 'Chhatrapati Shivaji Terminus (CST), Mumbai, Maharashtra, India' };
-  } else if (lower.includes('thane')) {
-    return { lat: 19.2183, lng: 72.9781, formattedAddress: 'Thane, Maharashtra, India' };
-  }
-
-  // No silent moves — reject unresolvable addresses
-  throw new ValidationError(`Could not resolve coordinates for "${address}". Please try a different location or check the spelling.`);
+  throw new ValidationError(
+    `Could not locate "${address}" in Mumbai, Navi Mumbai, or Thane. Try a neighborhood or station name (e.g., Bandra, Thane, Vashi).`
+  );
 }
 
 export interface Station {

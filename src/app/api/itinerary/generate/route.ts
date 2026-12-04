@@ -39,7 +39,16 @@ export async function POST(req: NextRequest) {
     }
 
     const user = await getCurrentUser();
+    const { memberRepository } = await import('@/lib/repositories/member.repository');
+    const membership = await memberRepository.getMember(groupId, user.id);
+    if (!membership) {
+      return NextResponse.json(
+        { success: false, error: { code: 'FORBIDDEN', message: 'You must be a group member to generate itineraries.' } },
+        { status: 403 }
+      );
+    }
     const result = await plannerService.generatePlan(user.id, groupId, [], {
+      clerkId: user.clerkId,
       ip,
       email: (user as any).email,
     });

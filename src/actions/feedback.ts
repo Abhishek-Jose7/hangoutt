@@ -5,9 +5,10 @@ import { apiResponse } from '@/lib/utils/apiResponse';
 import { ActionResponse } from '@/lib/types/api.types';
 import { isHangoutApiConfigured, getCurrentApiUser, hangoutApi } from '@/lib/cloudflare/hangoutApi';
 import { getCurrentUser } from '@/lib/auth/getCurrentUser';
+import { ForbiddenError, NotFoundError } from '@/lib/errors';
 import { db } from '@/lib/db/client';
-import { itineraryFeedback, venueFeedback, rankingMetrics, placeScores } from '@/lib/db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { history, groupMembers, itineraryFeedback, venueFeedback, rankingMetrics, placeScores } from '@/lib/db/schema';
+import { and, eq, sql } from 'drizzle-orm';
 
 export interface VenueRating {
   placeId: string;
@@ -62,6 +63,32 @@ export async function submitOutingFeedback(
     const user = await getCurrentUser();
     const userId = user.id;
 
+    // Verify user participated in this outing before recording ratings or boosting venue scores
+    const historyRow = await db.select().from(history).where(eq(history.id, historyId)).limit(1);
+    if (!historyRow[0]) {
+      throw new NotFoundError('Outing history entry not found.');
+    }
+    if (historyRow[0].source === 'QUICK') {
+      if (historyRow[0].groupId !== `quickuser_${userId}`) {
+        throw new ForbiddenError('You can only rate quick outings you created.');
+      }
+    } else {
+      const membership = await db
+        .select({ id: groupMembers.id })
+        .from(groupMembers)
+        .where(and(eq(groupMembers.groupId, historyRow[0].groupId), eq(groupMembers.userId, userId)))
+        .limit(1);
+      if (!membership[0]) {
+        throw new ForbiddenError('Only participants of this group outing can submit feedback.');
+      }
+    }
+
+    const existingVenueRows = await db
+      .select({ placeId: venueFeedback.placeId })
+      .from(venueFeedback)
+      .where(and(eq(venueFeedback.historyId, historyId), eq(venueFeedback.userId, userId)));
+    const alreadyRatedSet = new Set(existingVenueRows.map((r: { placeId: string }) => r.placeId));
+
     const now = new Date().toISOString();
     const randomUUID = () =>
       typeof crypto !== 'undefined' ? crypto.randomUUID() : require('crypto').randomUUID();
@@ -72,22 +99,24 @@ export async function submitOutingFeedback(
       historyId,
       userId,
       planId: planId ?? null,
-      overallRating: data.overallRating,
-      travelRating: data.travelRating,
+      overallRating: Math.min(5, Math.max(1, Math.round(data.overallRating))),
+      travelRating: Math.min(5, Math.max(1, Math.round(data.travelRating))),
       favoriteSlotId: data.favoriteSlotId ?? null,
       createdAt: now,
     }).onConflictDoUpdate({
       target: [itineraryFeedback.userId, itineraryFeedback.historyId],
       set: {
-        overallRating: data.overallRating,
-        travelRating: data.travelRating,
+        overallRating: Math.min(5, Math.max(1, Math.round(data.overallRating))),
+        travelRating: Math.min(5, Math.max(1, Math.round(data.travelRating))),
         favoriteSlotId: data.favoriteSlotId ?? null,
       },
     });
 
-    // Insert per-venue feedback and update learning signals
+    // Insert per-venue feedback and update learning signals only once per user+history+place
+    const seenInBatch = new Set<string>();
     for (const vr of data.venueRatings) {
-      if (!vr.placeId || vr.rating < 1 || vr.rating > 5) continue;
+      if (!vr.placeId || vr.rating < 1 || vr.rating > 5 || seenInBatch.has(vr.placeId)) continue;
+      seenInBatch.add(vr.placeId);
 
       await db.insert(venueFeedback).values({
         id: randomUUID(),
@@ -99,8 +128,8 @@ export async function submitOutingFeedback(
         createdAt: now,
       }).onConflictDoNothing();
 
-      // Boost popularity for well-rated real venues
-      if (vr.rating >= 4 && !vr.placeId.startsWith('fb_') && !vr.placeId.startsWith('fallback_')) {
+      // Boost popularity for well-rated real venues only on first rating for this history entry
+      if (!alreadyRatedSet.has(vr.placeId) && vr.rating >= 4 && !vr.placeId.startsWith('fb_') && !vr.placeId.startsWith('fallback_')) {
         await db.update(placeScores)
           .set({ popularity: sql`MIN(1.0, popularity + 0.02)` })
           .where(eq(placeScores.placeId, vr.placeId))

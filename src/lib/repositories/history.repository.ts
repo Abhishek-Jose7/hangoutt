@@ -1,6 +1,6 @@
 import { db } from '../db/client';
 import { history, groupMembers } from '../db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, and, or, sql } from 'drizzle-orm';
 
 export type HistoryEntry = typeof history.$inferSelect;
 export type NewHistoryEntry = typeof history.$inferInsert;
@@ -16,12 +16,17 @@ export const historyRepository = {
 
   async getHistoryForUser(userId: string): Promise<HistoryEntry[]> {
     const result = await db
-      .select({
+      .selectDistinct({
         entry: history,
       })
       .from(history)
-      .innerJoin(groupMembers, eq(history.groupId, groupMembers.groupId))
-      .where(eq(groupMembers.userId, userId))
+      .leftJoin(groupMembers, eq(history.groupId, groupMembers.groupId))
+      .where(
+        or(
+          eq(groupMembers.userId, userId),
+          and(eq(history.source, 'QUICK'), eq(history.groupId, `quickuser_${userId}`))
+        )
+      )
       .orderBy(sql`${history.createdAt} DESC`);
 
     return result.map((r: any) => r.entry);

@@ -1,5 +1,6 @@
 import { plannerLog } from '../observability/plannerContext';
 import { isAdminEmail } from '../auth/adminEmails';
+import { isHangoutApiConfigured } from '../cloudflare/hangoutApi';
 import { apiRateCheck } from './costControlClient';
 
 export type SubjectKind = 'USER' | 'GROUP' | 'IP';
@@ -115,7 +116,9 @@ export async function checkRateLimit(input: RateLimitInput): Promise<RateLimitCh
 
   if (subjects.length === 0) return { allowed: true };
 
-  const result = await apiRateCheck({ operation: input.operation, subjects });
+  const result = isHangoutApiConfigured()
+    ? await apiRateCheck({ operation: input.operation, subjects })
+    : checkMemoryRateLimit(input.operation, subjects);
   if (!result.allowed && result.hit) {
     plannerLog({
       event: 'RATE_LIMITED',
@@ -135,6 +138,48 @@ export async function checkRateLimit(input: RateLimitInput): Promise<RateLimitCh
         retryAfterSec: result.hit.retryAfterSec,
       },
     };
+  }
+  return { allowed: true };
+}
+
+const memoryBuckets = new Map<string, number>();
+let lastPruneSec = 0;
+
+function checkMemoryRateLimit(
+  operation: RateLimitOperation,
+  subjects: Array<{ kind: SubjectKind; id: string; windows: WindowSpec[] }>
+): RateLimitCheckResult {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (nowSec - lastPruneSec > 300) {
+    for (const key of memoryBuckets.keys()) {
+      const parts = key.split(':');
+      const winSize = Number(parts[parts.length - 2] || 0);
+      const start = Number(parts[parts.length - 1] || 0);
+      if (start + winSize < nowSec) memoryBuckets.delete(key);
+    }
+    lastPruneSec = nowSec;
+  }
+
+  for (const s of subjects) {
+    for (const w of s.windows) {
+      const start = nowSec - (nowSec % w.sizeSec);
+      const key = `${operation}:${s.kind}:${s.id}:${w.sizeSec}:${start}`;
+      const next = (memoryBuckets.get(key) ?? 0) + 1;
+      memoryBuckets.set(key, next);
+      if (next > w.max) {
+        return {
+          allowed: false,
+          hit: {
+            subjectKind: s.kind,
+            subjectId: s.id,
+            windowSizeSec: w.sizeSec,
+            max: w.max,
+            current: next,
+            retryAfterSec: Math.max(1, (start + w.sizeSec) - nowSec),
+          },
+        };
+      }
+    }
   }
   return { allowed: true };
 }

@@ -46,6 +46,9 @@ export default function ProfilePage() {
           if (dbUser.preferredBudgetMax !== null && dbUser.preferredBudgetMax !== undefined) {
             setMaxBudget(dbUser.preferredBudgetMax.toString());
           }
+          if (dbUser.preferredTravelRadiusKm !== null && dbUser.preferredTravelRadiusKm !== undefined) {
+            setTravelRadius(dbUser.preferredTravelRadiusKm.toString());
+          }
           if (dbUser.favoriteActivities) {
             try {
               const acts = JSON.parse(dbUser.favoriteActivities);
@@ -79,7 +82,18 @@ export default function ProfilePage() {
     setIsSaving(true);
 
     try {
-      // 1. Update Clerk name
+      // 1. Validate & save DB profile preferences first so database remains source of truth
+      const minB = parseInt(minBudget, 10) || 0;
+      const maxB = parseInt(maxBudget, 10) || 10000;
+      const radiusKm = Math.max(1, Math.min(50, parseInt(travelRadius, 10) || 15));
+      const res = await updateUserProfile(name, minB, maxB, favoriteActivities, radiusKm);
+
+      if (!res.success) {
+        toast.error(res.error.message || 'Failed to save profile preferences in database.');
+        return;
+      }
+
+      // 2. Sync updated name to Clerk profile
       const parts = name.trim().split(/\s+/);
       const firstName = parts[0] || '';
       const lastName = parts.slice(1).join(' ') || '';
@@ -88,16 +102,7 @@ export default function ProfilePage() {
         lastName,
       });
 
-      // 2. Update DB profile preferences
-      const minB = parseInt(minBudget) || 0;
-      const maxB = parseInt(maxBudget) || 10000;
-      const res = await updateUserProfile(name, minB, maxB, favoriteActivities);
-
-      if (!res.success) {
-        toast.error(res.error.message || 'Failed to save profile preferences in database.');
-      } else {
-        toast.success('Profile and preferences updated successfully!');
-      }
+      toast.success('Profile and preferences updated successfully!');
     } catch (err) {
       console.error(err);
       toast.error('An error occurred while updating profile.');

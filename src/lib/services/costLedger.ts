@@ -1,5 +1,5 @@
 import { currentPlannerContext, plannerLog } from '../observability/plannerContext';
-import { apiCostRecord, apiRollupBump, apiUsageSummary } from './costControlClient';
+import { apiCostRecord, apiRollupBump, apiRollupBumpBatch, apiUsageSummary } from './costControlClient';
 
 /**
  * Cost ledger. Every paid external operation records a row through the
@@ -24,7 +24,7 @@ export type CostOperation =
  */
 const RATE_CARD_MILLICENTS_PER_UNIT: Record<CostOperation, number> = {
   PLAN_GENERATE: 0,
-  AI_GROQ: 0.007,
+  AI_GROQ: 0.07,
   AI_ANTHROPIC: 3.0,
   PLACES_TEXTSEARCH: 3200,
   PLACES_DETAILS: 1700,
@@ -59,6 +59,8 @@ export function recordCost(input: RecordCostInput): void {
   try {
     const ctx = currentPlannerContext();
     const units = input.units ?? 1;
+    const perUnitMc = RATE_CARD_MILLICENTS_PER_UNIT[input.operation] ?? 0;
+    const exactMillicents = Math.round(perUnitMc * Math.max(0, units) * 1000) / 1000;
     const costCents = input.costCents ?? estimateCostCents(input.operation, units);
     const userId = input.userId ?? ctx?.userId;
     const groupId = input.groupId ?? ctx?.groupId;
@@ -86,7 +88,10 @@ export function recordCost(input: RecordCostInput): void {
       units,
       costCents,
       cacheHit: input.cacheHit,
-      metadata: input.metadata,
+      metadata: {
+        ...(input.metadata ?? {}),
+        millicents: exactMillicents,
+      },
     });
   } catch {
     // Never let cost recording crash the caller.
@@ -108,6 +113,21 @@ export async function bumpDailyRollup(input: {
   timeSavedMs?: number;
 }) {
   await apiRollupBump(input);
+}
+
+export async function bumpDailyRollupsBatch(inputs: Array<{
+  subjectKind: 'GLOBAL' | 'USER' | 'GROUP';
+  subjectId: string;
+  plansGenerated?: number;
+  cacheHits?: number;
+  cacheMisses?: number;
+  aiCalls?: number;
+  externalCalls?: number;
+  costCents?: number;
+  timeSavedMs?: number;
+}>) {
+  if (inputs.length === 0) return;
+  await apiRollupBumpBatch(inputs);
 }
 
 /**

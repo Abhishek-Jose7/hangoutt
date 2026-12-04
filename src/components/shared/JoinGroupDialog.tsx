@@ -62,16 +62,16 @@ export default function JoinGroupDialog({ isOpen, onClose }: JoinGroupDialogProp
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md bg-[#121214] border-stone-800 text-stone-100">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-slate-900">Join Planning Group</DialogTitle>
-          <DialogDescription className="text-sm text-slate-500">
+          <DialogTitle className="text-xl font-bold text-white">Join Planning Group</DialogTitle>
+          <DialogDescription className="text-sm text-stone-400">
             Enter the 8-character alphanumeric invite code shared by your friend to join.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 py-4">
           <div className="space-y-2">
-            <Label htmlFor="inviteCode">Invite Code</Label>
+            <Label htmlFor="inviteCode" className="text-stone-300">Invite Code</Label>
             <Input
               id="inviteCode"
               type="text"
@@ -84,10 +84,10 @@ export default function JoinGroupDialog({ isOpen, onClose }: JoinGroupDialogProp
               maxLength={8}
               required
               disabled={isLoading}
-              className="text-center font-mono tracking-widest uppercase text-lg"
+              className="text-center font-mono tracking-widest uppercase text-lg bg-stone-950 border-stone-800 text-white placeholder:text-stone-600"
             />
             {errorText && (
-              <p className="text-xs text-red-500 font-medium text-center">{errorText}</p>
+              <p className="text-xs text-red-400 font-medium text-center">{errorText}</p>
             )}
           </div>
 

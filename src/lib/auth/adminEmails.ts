@@ -1,3 +1,5 @@
+import 'server-only';
+
 /**
  * Canonical admin allowlist. Single source of truth used by:
  *   - src/actions/admin.ts  (admin-only server actions)
@@ -5,14 +7,24 @@
  *   - src/lib/services/rateLimit.ts (bypasses all rate limits)
  *   - src/app/api/admin/usage/route.ts (dashboard auth)
  *
- * Adding an email here grants full admin access.
+ * Reads additional comma-separated emails from `process.env.ADMIN_EMAILS`.
  */
-export const ADMIN_EMAILS: ReadonlySet<string> = new Set([
+const DEFAULT_ADMIN_EMAILS = [
   'abhishekjose780@gmail.com',
   'johannjoseph232006@gmail.com',
-]);
+];
+
+function getAdminEmailSet(): Set<string> {
+  const extra = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return new Set([...DEFAULT_ADMIN_EMAILS, ...extra]);
+}
+
+export const ADMIN_EMAILS: ReadonlySet<string> = getAdminEmailSet();
 
 export function isAdminEmail(email: string | null | undefined): boolean {
   if (!email) return false;
-  return ADMIN_EMAILS.has(email.toLowerCase());
+  return getAdminEmailSet().has(email.trim().toLowerCase());
 }

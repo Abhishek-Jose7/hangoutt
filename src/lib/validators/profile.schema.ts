@@ -11,7 +11,13 @@ export const venueCategoryEnum = z.enum([
   'MALL',
   'DESSERT',
   'SPORTS',
-  'MUSEUM'
+  'MUSEUM',
+  'ART_GALLERY',
+  'WORKSHOP',
+  'POTTERY',
+  'PAINTING',
+  'COMEDY',
+  'LIVE_MUSIC'
 ]);
 
 export const updateProfileSchema = z.object({
@@ -20,6 +26,9 @@ export const updateProfileSchema = z.object({
     .max(80, 'Name must not exceed 80 characters')
     .optional()
     .transform(val => val?.trim()),
+  preferredBudgetMin: z.number().int().min(0).max(500000).optional(),
+  preferredBudgetMax: z.number().int().min(0).max(500000).optional(),
+  preferredTravelRadiusKm: z.number().int().min(1).max(50).optional(),
   favoriteActivities: z.array(venueCategoryEnum)
     .optional(),
 });

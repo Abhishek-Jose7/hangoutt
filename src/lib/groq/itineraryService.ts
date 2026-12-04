@@ -15,9 +15,18 @@ import {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 function isRetryable(err: unknown): boolean {
-  if (err instanceof SyntaxError) return true; // malformed JSON
-  if (err instanceof Error && err.message.includes('429')) return true; // rate limit
-  if (err instanceof Error && err.message.includes('timeout')) return true;
+  if (
+    err instanceof GroqParseError ||
+    err instanceof GroqRateLimitedError ||
+    err instanceof GroqTimeoutError ||
+    err instanceof GroqUnavailableError ||
+    err instanceof SyntaxError
+  ) {
+    return true;
+  }
+  if (err instanceof Error && (err.message.includes('429') || err.message.toLowerCase().includes('timeout'))) {
+    return true;
+  }
   return false;
 }
 
@@ -60,9 +69,11 @@ export async function generateItineraries(
         ],
       });
 
-      // Cost accounting — Groq bills by tokens.
+      // Cost accounting — Groq bills by total tokens.
       const usage: any = (completion as any).usage;
-      const totalTokens = Number(usage?.total_tokens ?? usage?.prompt_tokens ?? 0) + Number(usage?.completion_tokens ?? 0);
+      const totalTokens = Number(
+        usage?.total_tokens ?? ((Number(usage?.prompt_tokens ?? 0) + Number(usage?.completion_tokens ?? 0)) || 0)
+      );
       recordCost({
         operation: 'AI_GROQ',
         provider: 'GROQ',

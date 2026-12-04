@@ -12,7 +12,7 @@ import { selectCandidateZones, getHaversineDistance, LatLng, MUMBAI_ZONES } from
 import { db, safeTransaction } from '../db/client';
 import { isHangoutApiConfigured, hangoutApi } from '../cloudflare/hangoutApi';
 import { users, groups, plans, planSlots, memberTravelMetrics, zones, places, placeCategories, placeCosts, placeScores, experiences, zoneFallbacks, rankingMetrics, featuredExperiences, discoveryQueue, apiBudget } from '../db/schema';
-import { eq, sql, and, between } from 'drizzle-orm';
+import { eq, sql, and, between, inArray } from 'drizzle-orm';
 import { InsufficientLocationsError, NotFoundError, ValidationError, ForbiddenError } from '../errors';
 import { ItineraryPromptContext, VenueCategory } from '../types/planner.types';
 import { validateStatusTransition } from './group.service';
@@ -464,7 +464,8 @@ const SELECTABLE_PLACE_CATEGORIES = new Set([
 ]);
 
 const ROLE_ONLY_PLACE_CATEGORIES = new Set([
-  'FOOD_STOP', 'PRIMARY_EXPERIENCE', 'OPTIONAL_STOP'
+  'FOOD_STOP', 'PRIMARY_EXPERIENCE', 'OPTIONAL_STOP',
+  'QUIET_CAFE', 'QUICK_BITE', 'DATE_NIGHT', 'LATE_NIGHT', 'BUDGET_FRIENDLY', 'GROUP_FRIENDLY'
 ]);
 
 function plannerCategoryForExperience(category: string): string {
@@ -579,8 +580,9 @@ const GENERIC_ACTIVITY_LABEL_PATTERNS = [
 ];
 
 const NON_HANGOUT_SPOT_PATTERNS = [
-  'cloud kitchen', 'home-bakery', 'home bakery', 'cake shop', 'cakeshop',
-  'cake studio', 'cake order', 'custom cake', 'bake for mee', 'cakes & chocolates',
+  'cloud kitchen', 'delivery kitchen', 'dark kitchen', 'home-bakery', 'home bakery',
+  'cake shop', 'cakeshop', 'cake studio', 'cake order', 'custom cake', 'bake for mee', 'cakes & chocolates',
+  'photo frame', 'picture frame', 'caterers', 'catering service', 'tiffin service',
   'drawing', 'elementary', 'intermediate', 'nid', 'uceed', 'nift', 'nata',
   'entrance exam', 'coaching', 'classes', 'tuition', 'institute', 'academy',
   'mindseed', 'preschool', 'school', 'learning centre', 'learning center',
@@ -588,7 +590,7 @@ const NON_HANGOUT_SPOT_PATTERNS = [
   'tuitions', 'coaching center', 'coaching centre'
 ];
 
-function isHangoutWorthyCandidate(candidate: { name: string; category: string; rating?: number | null; reviewCount?: number | null; address?: string | null; isFallback?: boolean; isExperience?: boolean; isZoneCurated?: boolean }) {
+export function isHangoutWorthyCandidate(candidate: { name: string; category: string; rating?: number | null; reviewCount?: number | null; address?: string | null; isFallback?: boolean; isExperience?: boolean; isZoneCurated?: boolean }) {
   // Fallbacks / featured experiences / zone-curated venues used to be waved
   // straight through. That's how "Kurla Sunlight Guest house and resturant
   // service" made it into the mostCommonVenues list. Now we still trust
@@ -4085,6 +4087,66 @@ async function executePlanningEngine(
     }
   }
 
+  // Hoist active experiences read ONCE per planning run rather than once per zone.
+  let sharedExperiences: any[] = [];
+  if (isHangoutApiConfigured()) {
+    try {
+      const res = await hangoutApi<any>('/internal/places/experiences');
+      sharedExperiences = res?.success && Array.isArray(res.data)
+        ? res.data.map((r: any) => ({
+            ...r,
+            ticketPrice: r.ticketPrice ?? r.ticket_price ?? 0,
+            sourceUrl: r.sourceUrl ?? r.source_url,
+            imageUrl: r.imageUrl ?? r.image_url,
+            popularityScore: r.popularityScore ?? r.popularity_score,
+            isActive: r.isActive ?? r.is_active,
+            startDate: r.startDate ?? r.start_date,
+            endDate: r.endDate ?? r.end_date,
+            firstSeen: r.firstSeen ?? r.first_seen,
+            updatedAt: r.updatedAt ?? r.updated_at,
+            featuredId: r.featuredId ?? null,
+          })).filter((r: any) => r.city === 'Mumbai' && (r.isActive === 1 || r.isActive === true))
+        : [];
+    } catch (err: any) {
+      console.warn('[PLANNER] worker experiences read failed:', err?.message ?? err);
+    }
+  } else {
+    sharedExperiences = await db
+      .select({
+        id: experiences.id,
+        title: experiences.title,
+        description: experiences.description,
+        category: experiences.category,
+        city: experiences.city,
+        latitude: experiences.latitude,
+        longitude: experiences.longitude,
+        startDate: experiences.startDate,
+        endDate: experiences.endDate,
+        ticketPrice: experiences.ticketPrice,
+        capacity: experiences.capacity,
+        source: experiences.source,
+        sourceUrl: experiences.sourceUrl,
+        imageUrl: experiences.imageUrl,
+        rating: experiences.rating,
+        popularityScore: experiences.popularityScore,
+        isRecurring: experiences.isRecurring,
+        isActive: experiences.isActive,
+        trendingScore: experiences.trendingScore,
+        firstSeen: experiences.firstSeen,
+        createdAt: experiences.createdAt,
+        updatedAt: experiences.updatedAt,
+        featuredId: featuredExperiences.id
+      })
+      .from(experiences)
+      .leftJoin(featuredExperiences, eq(featuredExperiences.experienceId, experiences.id))
+      .where(
+        and(
+          eq(experiences.city, 'Mumbai'),
+          eq(experiences.isActive, 1)
+        )
+      );
+  }
+
   const zoneCandidatesPromises = candidateZones.map(async (zone) => {
     const memberAvailableBudgets = presentMembers.map(m => {
       const loc = presentLocations.find(l => l.userId === m.userId);
@@ -4282,6 +4344,10 @@ async function executePlanningEngine(
         sourceUrl: p.sourceUrl,
         openingHoursJson: p.openingHoursJson,
         venueZone,
+        timesGenerated: p.timesGenerated ?? 0,
+        timesViewed: p.timesViewed ?? 0,
+        timesVoted: p.timesVoted ?? 0,
+        timesWon: p.timesWon ?? 0,
         
         // Joined placeScores metrics
         popularity: p.popularity ?? 0.5,
@@ -4308,65 +4374,7 @@ async function executePlanningEngine(
       }
     });
 
-    // Experiences read — via worker in D1 mode, local DB otherwise.
-    let dbExperiences: any[] = [];
-    if (isHangoutApiConfigured()) {
-      try {
-        const res = await hangoutApi<any>('/internal/places/experiences');
-        dbExperiences = res?.success && Array.isArray(res.data)
-          ? res.data.map((r: any) => ({
-              ...r,
-              ticketPrice: r.ticketPrice ?? r.ticket_price ?? 0,
-              sourceUrl: r.sourceUrl ?? r.source_url,
-              imageUrl: r.imageUrl ?? r.image_url,
-              popularityScore: r.popularityScore ?? r.popularity_score,
-              isActive: r.isActive ?? r.is_active,
-              startDate: r.startDate ?? r.start_date,
-              endDate: r.endDate ?? r.end_date,
-              firstSeen: r.firstSeen ?? r.first_seen,
-              updatedAt: r.updatedAt ?? r.updated_at,
-              featuredId: r.featuredId ?? null,
-            })).filter((r: any) => r.city === 'Mumbai' && (r.isActive === 1 || r.isActive === true))
-          : [];
-      } catch (err: any) {
-        console.warn('[PLANNER] worker experiences read failed:', err?.message ?? err);
-      }
-    } else {
-      dbExperiences = await db
-        .select({
-          id: experiences.id,
-          title: experiences.title,
-          description: experiences.description,
-          category: experiences.category,
-          city: experiences.city,
-          latitude: experiences.latitude,
-          longitude: experiences.longitude,
-          startDate: experiences.startDate,
-          endDate: experiences.endDate,
-          ticketPrice: experiences.ticketPrice,
-          capacity: experiences.capacity,
-          source: experiences.source,
-          sourceUrl: experiences.sourceUrl,
-          imageUrl: experiences.imageUrl,
-          rating: experiences.rating,
-          popularityScore: experiences.popularityScore,
-          isRecurring: experiences.isRecurring,
-          isActive: experiences.isActive,
-          trendingScore: experiences.trendingScore,
-          firstSeen: experiences.firstSeen,
-          createdAt: experiences.createdAt,
-          updatedAt: experiences.updatedAt,
-          featuredId: featuredExperiences.id
-        })
-        .from(experiences)
-        .leftJoin(featuredExperiences, eq(featuredExperiences.experienceId, experiences.id))
-        .where(
-          and(
-            eq(experiences.city, 'Mumbai'),
-            eq(experiences.isActive, 1)
-          )
-        );
-    }
+    const dbExperiences = sharedExperiences;
 
     const requestedOutingDate = (groupData?.outingDate || getDefaultMumbaiOutingDate()).split('T')[0];
     dbExperiences.forEach((e: any) => {
@@ -4584,14 +4592,28 @@ async function executePlanningEngine(
       return true;
     });
 
-    const scoredCandidatesPromises = filteredCandidates.map(async (c) => {
-      const metricsResults = await db
-        .select()
-        .from(rankingMetrics)
-        .where(eq(rankingMetrics.placeId, c.id))
-        .limit(1)
-        .catch(() => [] as any[]);
-      const metricsRecord = (metricsResults && metricsResults.length > 0) ? metricsResults[0] : null;
+    // Resolve ranking metrics in one batched lookup (local mode) or directly from
+    // the Worker response (D1 mode), eliminating the per-candidate N+1 query loop.
+    const metricsMap = new Map<string, any>();
+    if (!isHangoutApiConfigured() && filteredCandidates.length > 0) {
+      const candidateIds = Array.from(new Set(filteredCandidates.map((c: any) => String(c.id)).filter(Boolean)));
+      for (let i = 0; i < candidateIds.length; i += 200) {
+        const chunkIds = candidateIds.slice(i, i + 200);
+        const rows = await db
+          .select()
+          .from(rankingMetrics)
+          .where(inArray(rankingMetrics.placeId, chunkIds))
+          .catch(() => [] as any[]);
+        for (const r of rows) {
+          metricsMap.set(r.placeId, r);
+        }
+      }
+    }
+
+    const scoredCandidates = filteredCandidates.map((c: any) => {
+      const metricsRecord = isHangoutApiConfigured()
+        ? (c.timesGenerated !== undefined ? c : null)
+        : (metricsMap.get(c.id) ?? null);
 
       const baseScore = scorePlaceCandidateRefactored(
         c,
@@ -4610,7 +4632,6 @@ async function executePlanningEngine(
       };
     });
 
-    const scoredCandidates = await Promise.all(scoredCandidatesPromises);
     scoredCandidates.sort((a, b) => b.score - a.score);
 
     return {
@@ -4929,11 +4950,15 @@ async function executePlanningEngine(
               else selected = top3[2];
             }
           } else {
-            // 3. Relax budget constraint completely, sort by cost ascending, and pick the cheapest option
+            // 3. Sort cheapest options and allow only bounded stretch on later slots
             const preferredPool = matches.length > 0 ? matches : fallbackPool;
             if (preferredPool.length > 0) {
               const sorted = [...preferredPool].sort((a, b) => getSlotCost(a) - getSlotCost(b));
-              selected = sorted[0];
+              const cheapest = sorted[0];
+              const maxAllowed = plannedPlaces.length === 0 ? Infinity : Math.max(remainingBudget * 1.15, remainingBudget + 100);
+              if (getSlotCost(cheapest) <= maxAllowed) {
+                selected = cheapest;
+              }
             }
           }
         }
@@ -5308,12 +5333,8 @@ async function executePlanningEngine(
     p.planLevelScore = scorePlanCandidate(p, scoringCtx);
   });
 
-  // Cluster the valid candidates only. Scoring differentiates within a
-  // constraint-satisfying set — it is NOT trying to make bad plans better.
-  // Fixed planning area (Quick Plan): the wide-radius fallback pad used by the
-  // group flow would violate the locality guarantee, so pick 4 representatives
-  // straight from the clustered candidates instead of 2 + pads.
-  const representativeCount = planningArea ? 4 : 2;
+  // Cluster valid candidates and pick up to 4 distinct representatives directly.
+  const representativeCount = 4;
   const finalPlans = clusterAndPickRepresentatives(validCandidates, representativeCount, seed);
   finalPlans.forEach((it, idx) => { it.planIndex = idx + 1; });
 
@@ -5350,12 +5371,18 @@ async function executePlanningEngine(
  * Returns null if the group is not found (which means the inner path will
  * throw with a friendlier error).
  */
+interface PeekCacheResult {
+  cacheInputs: import('./itineraryCache').CacheKeyInputs;
+  clerkId?: string;
+  prefetchedDetails?: any;
+}
+
 async function peekCacheInputs(
   userId: string,
   _groupId: string,
   options: string[],
   authContext?: { clerkId?: string; ip?: string; email?: string }
-): Promise<import('./itineraryCache').CacheKeyInputs | null> {
+): Promise<PeekCacheResult | null> {
   try {
     const groupId = _groupId;
     const { isHangoutApiConfigured, hangoutApi } = await import('../cloudflare/hangoutApi');
@@ -5363,21 +5390,27 @@ async function peekCacheInputs(
     let members: any[] = [];
     let locations: any[] = [];
     let budgetSummary: any;
+    let preferredCategories: string[] = [];
+    let resolvedClerkId = authContext?.clerkId;
+    let prefetchedDetails: any = undefined;
 
     if (isHangoutApiConfigured()) {
-      let clerkId = authContext?.clerkId;
-      if (!clerkId) {
+      if (!resolvedClerkId) {
         const { userRepository } = await import('../repositories/user.repository');
         const userRecord = await userRepository.findById(userId);
         if (!userRecord) return null;
-        clerkId = userRecord.clerkId;
+        resolvedClerkId = userRecord.clerkId;
       }
-      const res = await hangoutApi<any>(`/groups/${groupId}?clerkId=${encodeURIComponent(clerkId)}`);
+      const res = await hangoutApi<any>(`/groups/${groupId}?clerkId=${encodeURIComponent(resolvedClerkId)}`);
       if (!res.success) return null;
+      prefetchedDetails = res.data;
       groupData = res.data.group;
       members = res.data.members || [];
       locations = res.data.locations || [];
       budgetSummary = res.data.budgetSummary || {};
+      if (Array.isArray(res.data.preferredCategories)) {
+        preferredCategories = res.data.preferredCategories;
+      }
     } else {
       const { locationRepository } = await import('../repositories/location.repository');
       const { memberRepository } = await import('../repositories/member.repository');
@@ -5389,10 +5422,32 @@ async function peekCacheInputs(
       locations = locsRes || [];
       const bs = await budgetRepository.getGroupBudgetSummary(groupId);
       budgetSummary = bs || {};
+
+      const presentIds = members.filter((m: any) => m.isPresent === 1).map((m: any) => m.userId);
+      if (presentIds.length > 0) {
+        const userRows = await db
+          .select({ favoriteActivities: users.favoriteActivities })
+          .from(users)
+          .where(inArray(users.id, presentIds));
+        const favSet = new Set<string>();
+        for (const row of userRows) {
+          if (!row.favoriteActivities) continue;
+          try {
+            const parsed = JSON.parse(row.favoriteActivities);
+            if (Array.isArray(parsed)) {
+              for (const act of parsed) {
+                if (typeof act === 'string' && act.trim()) favSet.add(act.trim());
+              }
+            }
+          } catch {}
+        }
+        preferredCategories = Array.from(favSet);
+      }
     }
 
-    const presentUserIds = members.map(m => m.userId);
-    const presentLocations = locations.filter(l => presentUserIds.includes(l.userId));
+    const presentMembers = members.filter((m: any) => (m.isPresent ?? 1) === 1);
+    const presentUserIds = presentMembers.map((m: any) => m.userId);
+    const presentLocations = locations.filter((l: any) => presentUserIds.includes(l.userId));
     if (presentLocations.length === 0) return null;
 
     const vibes: string[] = [];
@@ -5404,17 +5459,21 @@ async function peekCacheInputs(
     } catch {}
 
     return {
-      groupId,
-      groupType: groupData?.groupType ?? 'CUSTOM',
-      memberLocations: presentLocations.map(l => ({ lat: l.lat, lng: l.lng })),
-      outingTime: groupData?.outingTime ?? null,
-      outingDate: groupData?.outingDate ?? null,
-      budget: budgetSummary?.min ?? 1000,
-      preferredCategories: [],       // resolved from users' favouriteActivities in inner path — see note
-      requiredPreferences: Array.isArray(groupData?.requiredPreferences) ? groupData.requiredPreferences : [],
-      vibes,
-      options,
-      intent: groupData?.outingIntent ?? null,
+      clerkId: resolvedClerkId,
+      prefetchedDetails,
+      cacheInputs: {
+        groupId,
+        groupType: groupData?.groupType ?? 'CUSTOM',
+        memberLocations: presentLocations.map((l: any) => ({ lat: l.lat, lng: l.lng })),
+        outingTime: groupData?.outingTime ?? null,
+        outingDate: groupData?.outingDate ?? null,
+        budget: budgetSummary?.min ?? 1000,
+        preferredCategories,
+        requiredPreferences: Array.isArray(groupData?.requiredPreferences) ? groupData.requiredPreferences : [],
+        vibes,
+        options,
+        intent: groupData?.outingIntent ?? null,
+      },
     };
   } catch (err: any) {
     console.warn('[peekCacheInputs] failed:', err?.message ?? err);
@@ -5447,7 +5506,7 @@ export const plannerService = {
     const { checkRateLimit, rateLimitMessage } = await import('./rateLimit');
     const { computeCacheKey, lookupCache, storeCache } = await import('./itineraryCache');
     const { runCoalesced } = await import('./inflightRegistry');
-    const { recordCost, bumpDailyRollup } = await import('./costLedger');
+    const { recordCost, bumpDailyRollupsBatch } = await import('./costLedger');
 
     const requestId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
       ? crypto.randomUUID()
@@ -5480,14 +5539,14 @@ export const plannerService = {
           throw new ValidationError(rateLimitMessage(rl.hit));
         }
 
-        // 2. Load minimal inputs needed for cache key. Reuse whatever the
-        //    inner path fetches — we duplicate a lightweight peek here.
+        // 2. Load minimal inputs needed for cache key and reuse the fetched group
+        //    details in the uncached path so we don't round-trip /groups/:id twice.
         let cacheKey: string | null = null;
-        let cacheInputs: any = null;
+        let peeked: PeekCacheResult | null = null;
         try {
-          cacheInputs = await peekCacheInputs(userId, groupId, options, authContext);
-          if (cacheInputs) {
-            cacheKey = computeCacheKey(cacheInputs);
+          peeked = await peekCacheInputs(userId, groupId, options, authContext);
+          if (peeked) {
+            cacheKey = computeCacheKey(peeked.cacheInputs);
 
             // 3. Cache lookup. If we have a fresh hit, verify the plans still
             //    exist in the DB — otherwise the row is stale. In D1 mode
@@ -5496,14 +5555,14 @@ export const plannerService = {
             if (hit.hit) {
               const { isHangoutApiConfigured, hangoutApi } = await import('../cloudflare/hangoutApi');
               let persistedPlans: PlanWithSlots[] = [];
-              if (isHangoutApiConfigured()) {
+              if (isHangoutApiConfigured() && peeked.clerkId) {
                 try {
-                  const res = await hangoutApi<any>(`/groups/${groupId}/plans`);
+                  const res = await hangoutApi<any>(`/groups/${groupId}/plans?clerkId=${encodeURIComponent(peeked.clerkId)}`);
                   if (res?.success && Array.isArray(res.data)) persistedPlans = res.data;
                 } catch (err: any) {
                   console.warn('[PLANNER] cache-hit plan fetch failed:', err?.message ?? err);
                 }
-              } else {
+              } else if (!isHangoutApiConfigured()) {
                 persistedPlans = await planRepository.getPlansForGroup(groupId);
               }
               const stillValid = persistedPlans.length > 0
@@ -5519,20 +5578,22 @@ export const plannerService = {
                   groupId,
                   metadata: { generationTimeMsSaved: hit.generationTimeMs, cacheKey },
                 });
-                await bumpDailyRollup({
-                  subjectKind: 'GLOBAL', subjectId: '',
-                  plansGenerated: 0, cacheHits: 1,
-                  costCents: 0,
-                  timeSavedMs: hit.generationTimeMs,
-                });
-                await bumpDailyRollup({
-                  subjectKind: 'USER', subjectId: userId,
-                  cacheHits: 1, timeSavedMs: hit.generationTimeMs,
-                });
-                await bumpDailyRollup({
-                  subjectKind: 'GROUP', subjectId: groupId,
-                  cacheHits: 1, timeSavedMs: hit.generationTimeMs,
-                });
+                await bumpDailyRollupsBatch([
+                  {
+                    subjectKind: 'GLOBAL', subjectId: '',
+                    plansGenerated: 0, cacheHits: 1,
+                    costCents: 0,
+                    timeSavedMs: hit.generationTimeMs,
+                  },
+                  {
+                    subjectKind: 'USER', subjectId: userId,
+                    cacheHits: 1, timeSavedMs: hit.generationTimeMs,
+                  },
+                  {
+                    subjectKind: 'GROUP', subjectId: groupId,
+                    cacheHits: 1, timeSavedMs: hit.generationTimeMs,
+                  },
+                ]);
                 plannerLog({
                   event: 'GENERATION_END',
                   operation: 'PLAN_GENERATE',
@@ -5553,23 +5614,26 @@ export const plannerService = {
         //    function we run the full uncached generation.
         const coalescedKey = cacheKey ?? `NO_KEY:${groupId}:${userId}`;
         const startMs = Date.now();
+        const resolvedAuthContext = peeked?.clerkId && !authContext?.clerkId
+          ? { ...authContext, clerkId: peeked.clerkId }
+          : authContext;
         const result = await runCoalesced({
           key: coalescedKey,
           operation: 'PLAN_GENERATE',
           subjectId: groupId,
-          fn: () => this._generatePlanUncached(userId, groupId, options, authContext),
+          fn: () => this._generatePlanUncached(userId, groupId, options, resolvedAuthContext, peeked?.prefetchedDetails),
           onCrossProcessCoalesce: async () => {
             if (!cacheKey) return null;
             const hit = await lookupCache<PlanWithSlots[]>(cacheKey);
             if (!hit.hit) return null;
             const { isHangoutApiConfigured, hangoutApi } = await import('../cloudflare/hangoutApi');
             let persistedPlans: PlanWithSlots[] = [];
-            if (isHangoutApiConfigured()) {
+            if (isHangoutApiConfigured() && peeked?.clerkId) {
               try {
-                const res = await hangoutApi<any>(`/groups/${groupId}/plans`);
+                const res = await hangoutApi<any>(`/groups/${groupId}/plans?clerkId=${encodeURIComponent(peeked.clerkId)}`);
                 if (res?.success && Array.isArray(res.data)) persistedPlans = res.data;
               } catch {}
-            } else {
+            } else if (!isHangoutApiConfigured()) {
               persistedPlans = await planRepository.getPlansForGroup(groupId);
             }
             if (persistedPlans.length > 0 && hit.planIds.every(id => persistedPlans.some(p => p.id === id))) {
@@ -5602,21 +5666,23 @@ export const plannerService = {
           userId,
           groupId,
         });
-        await bumpDailyRollup({
-          subjectKind: 'GLOBAL', subjectId: '',
-          plansGenerated: result.plans?.length ?? 0,
-          cacheMisses: 1,
-        });
-        await bumpDailyRollup({
-          subjectKind: 'USER', subjectId: userId,
-          plansGenerated: result.plans?.length ?? 0,
-          cacheMisses: 1,
-        });
-        await bumpDailyRollup({
-          subjectKind: 'GROUP', subjectId: groupId,
-          plansGenerated: result.plans?.length ?? 0,
-          cacheMisses: 1,
-        });
+        await bumpDailyRollupsBatch([
+          {
+            subjectKind: 'GLOBAL', subjectId: '',
+            plansGenerated: result.plans?.length ?? 0,
+            cacheMisses: 1,
+          },
+          {
+            subjectKind: 'USER', subjectId: userId,
+            plansGenerated: result.plans?.length ?? 0,
+            cacheMisses: 1,
+          },
+          {
+            subjectKind: 'GROUP', subjectId: groupId,
+            plansGenerated: result.plans?.length ?? 0,
+            cacheMisses: 1,
+          },
+        ]);
 
         plannerLog({
           event: 'GENERATION_END',
@@ -5633,25 +5699,30 @@ export const plannerService = {
     userId: string,
     groupId: string,
     options: string[] = [],
-    authContext?: { clerkId?: string; ip?: string; email?: string }
+    authContext?: { clerkId?: string; ip?: string; email?: string },
+    prefetchedDetails?: any
   ): Promise<{ success: boolean; plans: PlanWithSlots[] }> {
     const { isHangoutApiConfigured, hangoutApi } = await import('../cloudflare/hangoutApi');
     if (isHangoutApiConfigured()) {
-      let clerkId = authContext?.clerkId;
-      if (!clerkId) {
-        const { userRepository } = await import('../repositories/user.repository');
-        const userRecord = await userRepository.findById(userId);
-        if (!userRecord) {
-          throw new Error('User not found in local database');
+      let detailsData = prefetchedDetails;
+      if (!detailsData) {
+        let clerkId = authContext?.clerkId;
+        if (!clerkId) {
+          const { userRepository } = await import('../repositories/user.repository');
+          const userRecord = await userRepository.findById(userId);
+          if (!userRecord) {
+            throw new Error('User not found in local database');
+          }
+          clerkId = userRecord.clerkId;
         }
-        clerkId = userRecord.clerkId;
-      }
-      const detailsRes = await hangoutApi<any>(`/groups/${groupId}?clerkId=${encodeURIComponent(clerkId)}`);
-      if (!detailsRes.success) {
-        throw new Error(detailsRes.error?.message || 'Failed to fetch group details from D1');
+        const detailsRes = await hangoutApi<any>(`/groups/${groupId}?clerkId=${encodeURIComponent(clerkId)}`);
+        if (!detailsRes.success) {
+          throw new Error(detailsRes.error?.message || 'Failed to fetch group details from D1');
+        }
+        detailsData = detailsRes.data;
       }
 
-      const { group: rawGroupData, members, budgetSummary, locations, currentUser } = detailsRes.data;
+      const { group: rawGroupData, members, budgetSummary, locations, currentUser, preferredCategories: groupPrefCategories } = detailsData;
       const groupData = {
         ...rawGroupData,
         outingDate: rawGroupData?.outingDate || getDefaultMumbaiOutingDate(),
@@ -5666,8 +5737,9 @@ export const plannerService = {
       }
 
       // Collect present members and their locations, with resilient fallbacks
-      const presentMembers = members;
-      const presentUserIds = presentMembers.map((m: any) => m.userId);
+      const presentMembers = members.filter((m: any) => (m.isPresent ?? 1) === 1);
+      const activeMembers = presentMembers.length > 0 ? presentMembers : members;
+      const presentUserIds = activeMembers.map((m: any) => m.userId);
       const presentLocations = locations.filter((loc: any) => presentUserIds.includes(loc.userId));
 
       // If some members have no locations, assign the calculated group midpoint/centroid of members who have locations, or Mumbai centroid if none.
@@ -5699,31 +5771,32 @@ export const plannerService = {
       const avgBudget = budgetSummary.avg || 2000;
       const maxBudget = budgetSummary.max || 5000;
 
-      // Fetch preferred activities from users in parallel
-      const favoriteCategories: string[] = [];
-      try {
-        const userResponses = await Promise.all(
-          presentMembers.map((m: any) =>
-            hangoutApi<any>(`/users?clerkId=${m.clerkId}`).catch((err: any) => {
-              console.error(`Error fetching user activities for ${m.clerkId}:`, err);
-              return null;
-            })
-          )
-        );
-        for (const userRes of userResponses) {
-          if (userRes && userRes.success && userRes.data?.favoriteActivities) {
-            try {
-              const acts = JSON.parse(userRes.data.favoriteActivities);
-              if (Array.isArray(acts)) {
-                favoriteCategories.push(...acts);
-              }
-            } catch (_e) {}
+      // Reuse preferredCategories aggregated by /groups/:id when available, eliminating N /users calls.
+      let uniquePreferredCategories: string[] = Array.isArray(groupPrefCategories) ? groupPrefCategories : [];
+      if (uniquePreferredCategories.length === 0 && !Array.isArray(groupPrefCategories)) {
+        const favoriteCategories: string[] = [];
+        try {
+          const userResponses = await Promise.all(
+            presentMembers.map((m: any) =>
+              hangoutApi<any>(`/users?clerkId=${m.clerkId}`).catch((err: any) => {
+                console.error(`Error fetching user activities for ${m.clerkId}:`, err);
+                return null;
+              })
+            )
+          );
+          for (const userRes of userResponses) {
+            if (userRes && userRes.success && userRes.data?.favoriteActivities) {
+              try {
+                const acts = JSON.parse(userRes.data.favoriteActivities);
+                if (Array.isArray(acts)) favoriteCategories.push(...acts);
+              } catch {}
+            }
           }
+        } catch (err) {
+          console.error('Error in parallel activities fetch:', err);
         }
-      } catch (err) {
-        console.error('Error in parallel activities fetch:', err);
+        uniquePreferredCategories = Array.from(new Set(favoriteCategories));
       }
-      const uniquePreferredCategories = Array.from(new Set(favoriteCategories));
 
       const aggregatedVibes = new Set<string>();
       for (const m of presentMembers) {
@@ -5797,8 +5870,8 @@ export const plannerService = {
         }
       }
 
-      if (draftPlans.length < 4) {
-        throw new ValidationError('Could not generate 4 complete database-backed itineraries within the group budget. Try raising the budget or adjusting preferences.');
+      if (draftPlans.length === 0) {
+        throw new ValidationError('Could not generate any complete database-backed itineraries within the group budget. Try raising the budget or adjusting preferences.');
       }
       assertDbBackedItineraryPlans(draftPlans.slice(0, 4), 'remote generation');
 
@@ -5943,7 +6016,7 @@ export const plannerService = {
         });
       });
 
-      let saveSucceeded = false;
+      let persistedResponsePlans: PlanWithSlots[] | null = null;
       try {
         const saveRes = await hangoutApi<any>(`/groups/${groupId}/plans`, {
           method: 'POST',
@@ -5955,24 +6028,17 @@ export const plannerService = {
             generationOptions: options,
           },
         });
-        saveSucceeded = saveRes.success;
-        if (!saveRes.success) {
+        if (saveRes.success && Array.isArray(saveRes.data)) {
+          persistedResponsePlans = saveRes.data;
+        } else if (!saveRes.success) {
           console.error('[PLANNER] D1 save failed:', saveRes.error?.message || 'Unknown error');
         }
       } catch (saveErr) {
         console.error('[PLANNER] D1 save threw an error, returning plans anyway:', saveErr);
       }
 
-      // If save succeeded, fetch the persisted plans; otherwise return the in-memory plans directly
-      if (saveSucceeded) {
-        try {
-          const savedPlans = await hangoutApi<any>(`/groups/${groupId}/plans`);
-          if (savedPlans.success && savedPlans.data) {
-            return { success: true, plans: savedPlans.data };
-          }
-        } catch (fetchErr) {
-          console.error('[PLANNER] Failed to fetch saved plans from D1, returning in-memory plans:', fetchErr);
-        }
+      if (persistedResponsePlans) {
+        return { success: true, plans: persistedResponsePlans };
       }
 
       // Return in-memory plans as a fallback
@@ -6167,8 +6233,8 @@ export const plannerService = {
         }
       }
 
-      if (draftPlans.length < 4) {
-        throw new ValidationError('Could not generate 4 complete database-backed itineraries within the group budget. Try raising the budget or adjusting preferences.');
+      if (draftPlans.length === 0) {
+        throw new ValidationError('Could not generate any complete database-backed itineraries within the group budget. Try raising the budget or adjusting preferences.');
       }
       assertDbBackedItineraryPlans(draftPlans.slice(0, 4), 'local generation');
 
@@ -6309,16 +6375,17 @@ export const plannerService = {
         if (dbSlots.length > 0) {
           await tx.insert(planSlots).values(dbSlots);
 
-          // Increment timesGenerated locally for the places
-          for (const slot of dbSlots) {
-            if (!isSyntheticVenueId(slot.venueId)) {
-              await tx.run(sql`
-                INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-                VALUES (${slot.venueId}, 1, 0, 0, 0)
-                ON CONFLICT(place_id)
-                DO UPDATE SET times_generated = times_generated + 1
-              `);
-            }
+          // Increment timesGenerated locally once per unique place across the generated plans
+          const uniqueSlotVenueIds = Array.from(new Set(
+            dbSlots.map((slot) => slot.venueId).filter((id): id is string => !isSyntheticVenueId(id))
+          ));
+          for (const venueId of uniqueSlotVenueIds) {
+            await tx.run(sql`
+              INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
+              VALUES (${venueId}, 1, 0, 0, 0)
+              ON CONFLICT(place_id)
+              DO UPDATE SET times_generated = times_generated + 1
+            `);
           }
         }
         if (dbMemberTravels.length > 0) {

@@ -28,11 +28,11 @@ export default function Modal({
     <Dialog open={isOpen} onOpenChange={(open) => {
       if (!open) onClose();
     }}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg bg-[#121214] border-stone-800 text-stone-100">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-slate-900">{title}</DialogTitle>
+          <DialogTitle className="text-xl font-bold text-white">{title}</DialogTitle>
           {description && (
-            <DialogDescription className="text-sm text-slate-500 mt-1">
+            <DialogDescription className="text-sm text-stone-400 mt-1">
               {description}
             </DialogDescription>
           )}

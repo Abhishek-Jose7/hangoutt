@@ -28,6 +28,10 @@ export async function GET(req: NextRequest) {
       if (isHangoutApiConfigured()) {
         const user = await getCurrentApiUser();
         if (isAdminEmail(user.email)) authorized = true;
+      } else {
+        const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
+        const user = await getCurrentUser();
+        if (isAdminEmail(user.email)) authorized = true;
       }
     } catch {
       // fall through

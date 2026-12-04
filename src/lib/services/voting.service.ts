@@ -47,6 +47,7 @@ export const votingService = {
     };
 
     // 5. Upsert vote (enforcing one vote per member)
+    const prevVote = await voteRepository.findByGroupAndUser(groupId, userId);
     const result = await voteRepository.upsertVote({
       id: uuid(),
       groupId,
@@ -54,30 +55,36 @@ export const votingService = {
       planId,
     });
 
-    // Increment timesVoted locally for the places
-    try {
-      if (plan && plan.slots) {
-        for (const slot of plan.slots) {
-          if (slot.venueId && !slot.venueId.startsWith('fb_') && !slot.venueId.startsWith('fallback_')) {
+    // Only increment timesVoted locally when vote changes or is new, deduped per venue
+    if (prevVote?.planId !== planId) {
+      try {
+        if (plan && plan.slots) {
+          const uniqueVenueIds = Array.from(new Set(
+            plan.slots
+              .map((s) => s.venueId)
+              .filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+          ));
+          for (const venueId of uniqueVenueIds) {
             await db.run(sql`
               INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-              VALUES (${slot.venueId}, 0, 0, 1, 0)
+              VALUES (${venueId}, 0, 0, 1, 0)
               ON CONFLICT(place_id)
               DO UPDATE SET times_voted = times_voted + 1
             `);
           }
         }
+      } catch (err) {
+        console.error('Failed to increment local timesVoted:', err);
       }
-    } catch (err) {
-      console.error('Failed to increment local timesVoted:', err);
     }
 
-    // 6. Check if all active members have voted. If so, automatically finalize voting.
+    // 6. Check if all present members have voted. If so, automatically finalize voting.
     const members = await memberRepository.getMembersWithUserDetails(groupId);
+    const presentMembers = members.filter((m) => m.isPresent === 1);
     const tallies = await voteRepository.countVotes(groupId);
     const totalVotes = tallies.reduce((sum, t) => sum + t.count, 0);
 
-    if (totalVotes >= members.length) {
+    if (presentMembers.length > 0 && totalVotes >= presentMembers.length) {
       await this.finalizeVoting(userId, groupId, false);
     }
 
@@ -142,7 +149,8 @@ export const votingService = {
       const plan = await planRepository.getPlanWithSlots(winnerPlanId);
       if (plan) {
         const slots = plan.slots;
-        const participants = members.map(m => ({ userId: m.userId, name: m.name, email: m.email }));
+        const presentMembers = members.filter((m) => m.isPresent === 1);
+        const participants = (presentMembers.length > 0 ? presentMembers : members).map(m => ({ userId: m.userId, name: m.name, email: m.email }));
         const uuid = () => {
           if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
             return crypto.randomUUID();
@@ -168,21 +176,24 @@ export const votingService = {
           }))),
           participantsJson: JSON.stringify(participants),
           totalCostPerHead: plan.totalEstimatedCostPerHead,
-          winningCategories: JSON.stringify(slots.map(s => s.category)),
+          winningCategories: JSON.stringify(Array.from(new Set(slots.map(s => s.category)))),
           winningBudgetTier: plan.budgetTier,
           winningActivities: JSON.stringify(slots.map(s => s.name)),
         });
 
-        // Increment timesWon locally for the places
-        for (const slot of slots) {
-          if (slot.venueId && !slot.venueId.startsWith('fb_') && !slot.venueId.startsWith('fallback_')) {
-            await tx.run(sql`
-              INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-              VALUES (${slot.venueId}, 0, 0, 0, 1)
-              ON CONFLICT(place_id)
-              DO UPDATE SET times_won = times_won + 1
-            `);
-          }
+        // Increment timesWon locally once per unique place
+        const uniqueWinnerVenueIds = Array.from(new Set(
+          slots
+            .map((s) => s.venueId)
+            .filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+        ));
+        for (const venueId of uniqueWinnerVenueIds) {
+          await tx.run(sql`
+            INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
+            VALUES (${venueId}, 0, 0, 0, 1)
+            ON CONFLICT(place_id)
+            DO UPDATE SET times_won = times_won + 1
+          `);
         }
       }
     });

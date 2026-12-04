@@ -8,15 +8,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { getGroupDetailsAction, startDetailsCollectionAction, getUserHistoryAction } from '@/actions/groups';
+import { getGroupDetailsAction, startDetailsCollectionAction, getUserHistoryAction, archiveGroup, deleteGroup } from '@/actions/groups';
 import { submitBudget } from '@/actions/budgets';
 import { saveLocation, reverseGeocodeAction } from '@/actions/locations';
-import { submitMemberVibes, updateMemberPresenceAction } from '@/actions/members';
+import { submitMemberVibes, updateMemberPresenceAction, leaveGroup, removeMember } from '@/actions/members';
 import { generatePlan, getPlansForGroupAction } from '@/actions/planner';
 import { createVote, closeVoting, countVotes, getUserVoteForGroup } from '@/actions/votes';
 import { OutingFeedback } from '@/components/OutingFeedback';
 import LiveDayView from '@/components/LiveDayView';
-import { Users, DollarSign, MapPin, Sparkles, Share2, Shield, ArrowRight, Loader2, Heart, RefreshCw, Award, Vote, Check, X, Clock, Star, BookOpen, Map, Wallet, Coffee, Utensils, Trees, Cake, Gamepad2, List } from 'lucide-react';
+import { Users, DollarSign, MapPin, Sparkles, Share2, Shield, ArrowRight, Loader2, Heart, RefreshCw, Award, Vote, Check, X, Clock, Star, BookOpen, Map, Wallet, Coffee, Utensils, Trees, Cake, Gamepad2, List, Archive, Trash2, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -47,17 +47,15 @@ function getZoneImageUrl(zone: string): string {
 function getPlanBackgroundImage(plan: any): string {
   const orderedSlots = [...(plan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder);
 
-  // 1. Try to find a slot that has a real Google Maps photo url
-  const gmapsSlot = orderedSlots.find(
-    (s: any) => s.imageUrl && s.imageUrl.startsWith('/api/places/photo')
+  // 1. Prefer existing local or verified HTTPS venue images (avoids extra proxy round-trips)
+  const realSlot = orderedSlots.find(
+    (s: any) => s.imageUrl && (s.imageUrl.startsWith('/images/venues/') || s.imageUrl.startsWith('/api/places/photo') || s.imageUrl.startsWith('https://'))
   );
-  if (gmapsSlot) {
-    // Increase size/quality for background image
-    return gmapsSlot.imageUrl.replace('maxwidth=300', 'maxwidth=800');
+  if (realSlot) {
+    return realSlot.imageUrl.replace('maxwidth=300', 'maxwidth=800');
   }
 
-  // 2. Fall back to a live Google Places lookup by venue name so the card
-  // always shows the actual place, not a stock/zone placeholder.
+  // 2. Fallback to venue photo endpoint by venue name
   const namedSlot = orderedSlots.find((s: any) => s.name);
   if (namedSlot) {
     const params = new URLSearchParams({
@@ -195,6 +193,7 @@ export default function GroupDetailsPage() {
   const [isClosing, setIsClosing] = useState(false);
   const [historyRecord, setHistoryRecord] = useState<any>(null);
   const statusRef = useRef<string | null>(null);
+  const isPollingRef = useRef(false);
 
   const carouselRef = React.useRef<HTMLDivElement>(null);
 
@@ -209,7 +208,9 @@ export default function GroupDetailsPage() {
     }
   };
 
-  const loadData = async () => {
+  const loadData = async (isPoll = false) => {
+    if (isPoll && isPollingRef.current) return;
+    if (isPoll) isPollingRef.current = true;
     try {
       const res = await getGroupDetailsAction(groupId);
       if (res.success) {
@@ -269,24 +270,25 @@ export default function GroupDetailsPage() {
       }
     } catch (err) {
       console.error(err);
-      toast.error('Failed to load workspace.');
+      if (!isPoll) toast.error('Failed to load workspace.');
     } finally {
+      if (isPoll) isPollingRef.current = false;
       setLoading(false);
     }
   };
 
   useEffect(() => {
     const initialLoad = window.setTimeout(() => {
-      void loadData();
+      void loadData(false);
     }, 0);
 
-    // Polling interval to reflect live updates (every 15 seconds)
+    // Polling interval to reflect live updates (every 15 seconds, guarded against overlap)
     const interval = setInterval(() => {
       if (statusRef.current === 'COMPLETED' || statusRef.current === 'ARCHIVED') {
         return;
       }
       if (document.visibilityState === 'visible') {
-        void loadData();
+        void loadData(true);
       }
     }, 15000);
 
@@ -577,6 +579,50 @@ export default function GroupDetailsPage() {
     }
   };
 
+  const handleArchiveGroup = async () => {
+    if (!confirm('Archive this group? Members can still view history but planning locks.')) return;
+    const res = await archiveGroup(groupId);
+    if (res.success) {
+      toast.success('Group archived.');
+      void loadData();
+    } else {
+      toast.error(res.error?.message || 'Failed to archive group.');
+    }
+  };
+
+  const handleDeleteGroup = async () => {
+    if (!confirm('Delete this group permanently?')) return;
+    const res = await deleteGroup(groupId);
+    if (res.success) {
+      toast.success('Group deleted.');
+      router.push('/groups');
+    } else {
+      toast.error(res.error?.message || 'Failed to delete group.');
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    if (!confirm('Leave this group? Your submitted preferences for this group will be cleared.')) return;
+    const res = await leaveGroup(groupId);
+    if (res.success) {
+      toast.success('Left group.');
+      router.push('/groups');
+    } else {
+      toast.error(res.error?.message || 'Failed to leave group.');
+    }
+  };
+
+  const handleRemoveMember = async (targetUserId: string, memberName: string) => {
+    if (!confirm(`Remove ${memberName} from this group?`)) return;
+    const res = await removeMember(groupId, targetUserId);
+    if (res.success) {
+      toast.success(`Removed ${memberName}.`);
+      void loadData();
+    } else {
+      toast.error(res.error?.message || 'Failed to remove member.');
+    }
+  };
+
   const toggleVibe = (vibe: string) => {
     setSelectedVibes(prev => 
       prev.includes(vibe) ? prev.filter(v => v !== vibe) : [...prev, vibe]
@@ -646,8 +692,8 @@ export default function GroupDetailsPage() {
             </p>
           </div>
           
-          {group.status !== 'COMPLETED' && group.status !== 'ARCHIVED' && group.status !== 'VOTING' ? (
-            <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {group.status !== 'COMPLETED' && group.status !== 'ARCHIVED' && group.status !== 'VOTING' && (
               <Button 
                 variant="outline" 
                 size="sm" 
@@ -657,28 +703,61 @@ export default function GroupDetailsPage() {
                 <Share2 className="h-3.5 w-3.5 text-[#DC143C]" />
                 Share Code
               </Button>
-            </div>
-          ) : (
-            isVotingOrClosed && (
-              <div className="flex gap-2">
+            )}
+            {isVotingOrClosed && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const el = document.getElementById('vote-distribution');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="border-[#DC143C]/40 bg-[#DC143C]/5 text-[#DC143C] hover:bg-[#DC143C]/15 hover:text-white text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-4 py-2.5 gap-2.5 transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-md flex items-center"
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#DC143C] opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#DC143C]"></span>
+                </span>
+                Live Consensus
+              </Button>
+            )}
+            {isAdmin ? (
+              <>
+                {group.status !== 'ARCHIVED' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleArchiveGroup}
+                    className="border-[#353534] bg-[#1c1b1b]/55 hover:bg-stone-900 text-neutral-400 hover:text-amber-400 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-3 py-2 gap-1.5 cursor-pointer"
+                    title="Archive group"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    Archive
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    const el = document.getElementById('vote-distribution');
-                    if (el) el.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className="border-[#DC143C]/40 bg-[#DC143C]/5 text-[#DC143C] hover:bg-[#DC143C]/15 hover:text-white text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-4 py-2.5 gap-2.5 transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-md flex items-center"
+                  onClick={handleDeleteGroup}
+                  className="border-red-900/40 bg-red-950/30 hover:bg-red-950/60 text-red-400 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-3 py-2 gap-1.5 cursor-pointer"
+                  title="Delete group"
                 >
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#DC143C] opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-[#DC143C]"></span>
-                  </span>
-                  Live Consensus
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
                 </Button>
-              </div>
-            )
-          )}
+              </>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleLeaveGroup}
+                className="border-[#353534] bg-[#1c1b1b]/55 hover:bg-stone-900 text-neutral-400 hover:text-red-400 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-3 py-2 gap-1.5 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Leave
+              </Button>
+            )}
+          </div>
         </div>
 
 
@@ -688,7 +767,7 @@ export default function GroupDetailsPage() {
           <div className="flex items-center gap-3 bg-[#DC143C]/10 border border-[#DC143C]/20 p-4 rounded-[4px] text-[#DC143C] text-[10px] font-bold uppercase tracking-wider animate-pulse">
             <Loader2 className="h-4 w-4 animate-spin text-[#DC143C]" />
             <span>AI Itineraries are currently being cooked. Check back shortly...</span>
-            <Button size="xs" variant="ghost" onClick={loadData} className="ml-auto flex items-center gap-1 text-[9px] hover:bg-[#DC143C]/20 text-[#DC143C] hover:text-[#DC143C]">
+            <Button size="xs" variant="ghost" onClick={() => loadData(false)} className="ml-auto flex items-center gap-1 text-[9px] hover:bg-[#DC143C]/20 text-[#DC143C] hover:text-[#DC143C]">
               <RefreshCw className="h-3 w-3 animate-spin" /> Reload
             </Button>
           </div>
@@ -919,22 +998,26 @@ export default function GroupDetailsPage() {
                                   </p>
                                 </div>
 
-                                {/* Recommendation Pills */}
+                                {/* Dynamic Recommendation Pills */}
                                 <div className="flex flex-wrap gap-1 mt-1.5">
                                   {idx === 0 && (
                                     <span className="bg-[#DC143C]/10 border border-[#DC143C]/20 text-[#DC143C] text-[7.5px] font-mono font-bold px-1.5 py-0.5 rounded-[3px] tracking-wide uppercase flex items-center gap-0.5">
                                       <MapPin className="h-2.5 w-2.5 text-[#DC143C]" />
-                                      Lowest Commute
+                                      Top Pick
                                     </span>
                                   )}
-                                  <span className="bg-purple-950/40 border border-purple-800/35 text-purple-400 text-[7.5px] font-mono font-bold px-1.5 py-0.5 rounded-[3px] tracking-wide uppercase flex items-center gap-0.5">
-                                    <Heart className="h-2.5 w-2.5 text-purple-400 fill-purple-400" />
-                                    Date Friendly
-                                  </span>
-                                  <span className="bg-cyan-950/40 border border-cyan-800/35 text-cyan-400 text-[7.5px] font-mono font-bold px-1.5 py-0.5 rounded-[3px] tracking-wide uppercase flex items-center gap-0.5">
-                                    <Sparkles className="h-2.5 w-2.5 text-cyan-400" />
-                                    Indoor Friendly
-                                  </span>
+                                  {group.groupType === 'DATE' && (
+                                    <span className="bg-purple-950/40 border border-purple-800/35 text-purple-400 text-[7.5px] font-mono font-bold px-1.5 py-0.5 rounded-[3px] tracking-wide uppercase flex items-center gap-0.5">
+                                      <Heart className="h-2.5 w-2.5 text-purple-400 fill-purple-400" />
+                                      Date Friendly
+                                    </span>
+                                  )}
+                                  {!(plan.slots || []).some((s: any) => String(s.category || '').toUpperCase() === 'PARK') && (
+                                    <span className="bg-cyan-950/40 border border-cyan-800/35 text-cyan-400 text-[7.5px] font-mono font-bold px-1.5 py-0.5 rounded-[3px] tracking-wide uppercase flex items-center gap-0.5">
+                                      <Sparkles className="h-2.5 w-2.5 text-cyan-400" />
+                                      Indoor Friendly
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -1173,7 +1256,7 @@ export default function GroupDetailsPage() {
                                     </div>
                                     {sIdx < detailSlots.length - 1 && (
                                       <div className="py-2.5 text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-500 pl-4 border-l border-dashed border-[#DC143C]/20 -ml-6 my-1">
-                                        <div>🚗 commute {Math.min(slot.travelToNextMinutes || 15, 12)} mins (~₹{slot.travelToNextCost || Math.max(20, Math.round((slot.travelToNextMinutes || 15) * 1.5))})</div>
+                                        <div>🚗 commute {slot.travelToNextMinutes || 15} mins (~₹{slot.travelToNextCost || Math.max(20, Math.round((slot.travelToNextMinutes || 15) * 1.5))})</div>
                                       </div>
                                     )}
                                   </div>
@@ -1555,7 +1638,7 @@ export default function GroupDetailsPage() {
                             </span>
                           </div>
                         </div>
-                        <div className="flex-shrink-0">
+                        <div className="flex-shrink-0 flex items-center gap-1.5">
                           <div className={`w-5 h-5 rounded-full flex items-center justify-center border ${isSynced ? 'border-[#00E1AB]/30 bg-[#00E1AB]/5 text-[#00E1AB]' : 'border-[#353534] bg-stone-950 text-neutral-700'}`}>
                             {isSynced ? (
                               <Check className="h-3 w-3" />
@@ -1563,6 +1646,16 @@ export default function GroupDetailsPage() {
                               <span className="w-1.5 h-1.5 rounded-full bg-neutral-750" />
                             )}
                           </div>
+                          {isAdmin && member.userId !== currentUser.id && member.role !== 'ADMIN' && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMember(member.userId, member.name)}
+                              className="p-1 rounded text-neutral-600 hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
+                              title={`Remove ${member.name}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
                         </div>
                       </li>
                     );
@@ -1617,13 +1710,13 @@ export default function GroupDetailsPage() {
                     <div className="scanning-line opacity-10"></div>
                     
                     <div className="space-y-1.5 relative z-10">
-                      <label className="font-mono text-[8.5px] text-[#DC143C] uppercase tracking-widest font-bold">Enter nearest local station</label>
+                      <label className="font-mono text-[8.5px] text-[#DC143C] uppercase tracking-widest font-bold">Locality in Mumbai, Navi Mumbai or Thane</label>
                       <div className="relative flex items-center">
                         <Input 
                           value={addressVal}
                           onChange={(e) => setAddressVal(e.target.value)}
                           className="w-full bg-black/60 border border-[#353534] py-5 pl-10 pr-24 text-xs font-mono focus-visible:ring-[#DC143C] focus-visible:border-[#DC143C] text-white rounded-[4px]" 
-                          placeholder="QUERY COORDINATES (CITY, AREA, OR NEIGHBORHOOD)" 
+                          placeholder="e.g. Bandra West, Thane West, Vashi, Colaba..." 
                           type="text"
                           required
                           disabled={isSubmittingDetails}

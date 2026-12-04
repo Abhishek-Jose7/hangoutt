@@ -23,18 +23,38 @@ interface LiveDayViewProps {
   slots: DaySlot[];
 }
 
-// Parse "6:00 PM" against a base Date → epoch ms.
-function parseSlotTime(base: Date, timeStr: string): number | null {
+function getIstDateString(ms = Date.now()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(ms));
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  return `${y}-${m}-${d}`;
+}
+
+function parseSlotTimeMinutes(timeStr: string): number | null {
   const m = timeStr?.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
   if (!m) return null;
-  let hour = parseInt(m[1]);
-  const min = parseInt(m[2]);
+  let hour = parseInt(m[1], 10);
+  const min = parseInt(m[2], 10);
   const ampm = (m[3] || '').toUpperCase();
   if (ampm === 'PM' && hour !== 12) hour += 12;
   if (ampm === 'AM' && hour === 12) hour = 0;
-  const d = new Date(base);
-  d.setHours(hour, min, 0, 0);
-  return d.getTime();
+  return hour * 60 + min;
+}
+
+// Parse slot time strictly in Asia/Kolkata (+05:30), handling late-night midnight wraps.
+function parseSlotTime(dateYmd: string, timeStr: string, dayOffset = 0): number | null {
+  const totalMins = parseSlotTimeMinutes(timeStr);
+  if (totalMins == null) return null;
+  const hour = Math.floor(totalMins / 60);
+  const min = totalMins % 60;
+  const baseMs = new Date(`${dateYmd}T${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:00+05:30`).getTime();
+  return Number.isFinite(baseMs) ? baseMs + dayOffset * 86400_000 : null;
 }
 
 function directionsUrl(slot: DaySlot, zone?: string) {
@@ -52,22 +72,19 @@ export default function LiveDayView({ planName, meetupZone, outingDate, slots }:
   }, []);
 
   const ordered = [...slots].sort((a, b) => a.slotOrder - b.slotOrder);
+  const istToday = getIstDateString(now);
 
-  // Only render on the outing day. If no date set, always show (fallback).
-  const isOutingDay = (() => {
-    if (!outingDate) return true;
-    const today = new Date();
-    const y = today.getFullYear();
-    const mo = String(today.getMonth() + 1).padStart(2, '0');
-    const d = String(today.getDate()).padStart(2, '0');
-    return `${y}-${mo}-${d}` === outingDate;
-  })();
+  // Only render on the outing day in IST. If no date set, always show (fallback).
+  const isOutingDay = !outingDate || outingDate.slice(0, 10) === istToday;
 
   if (!isOutingDay || ordered.length === 0) return null;
 
-  const base = new Date();
+  const activeDate = outingDate ? outingDate.slice(0, 10) : istToday;
+  const firstMins = parseSlotTimeMinutes(ordered[0]?.arrivalTime || '') ?? 0;
   const timeline = ordered.map((s) => {
-    const start = parseSlotTime(base, s.arrivalTime);
+    const mins = parseSlotTimeMinutes(s.arrivalTime);
+    const wrappedNextDay = mins != null && mins < firstMins ? 1 : 0;
+    const start = parseSlotTime(activeDate, s.arrivalTime, wrappedNextDay);
     const end = start != null ? start + (s.durationMinutes || 0) * 60000 : null;
     return { slot: s, start, end };
   });

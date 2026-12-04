@@ -52,7 +52,7 @@ export default function GroupsPage() {
       (group.description && group.description.toLowerCase().includes(search.toLowerCase()));
     
     if (filter === 'ALL') {
-      return matchesSearch && group.status !== 'ARCHIVED';
+      return matchesSearch;
     }
     if (filter === 'ACTIVE') {
       return matchesSearch && group.status !== 'ARCHIVED';

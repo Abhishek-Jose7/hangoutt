@@ -152,6 +152,25 @@ export async function apiRollupBump(input: {
   );
 }
 
+export async function apiRollupBumpBatch(bumps: Array<{
+  subjectKind: 'GLOBAL' | 'USER' | 'GROUP';
+  subjectId: string;
+  plansGenerated?: number;
+  cacheHits?: number;
+  cacheMisses?: number;
+  aiCalls?: number;
+  externalCalls?: number;
+  costCents?: number;
+  timeSavedMs?: number;
+}>): Promise<void> {
+  if (bumps.length === 0) return;
+  await safeCall(
+    () => hangoutApi<{ success: boolean }>('/internal/cost-control/rollup-bump-batch', { method: 'POST', body: { bumps } }),
+    { success: false },
+    'rollup-bump-batch'
+  );
+}
+
 export async function apiUsageSummary(days: number): Promise<any> {
   return safeCall(async () => {
     const res = await hangoutApi<{ success: boolean; data: any }>(`/internal/cost-control/usage-summary?days=${days}`);

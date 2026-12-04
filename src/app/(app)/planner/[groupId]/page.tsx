@@ -154,7 +154,7 @@ export default function PlannerPage() {
           setGroup(groupRes.data.group);
           setMembers(groupRes.data.members || []);
           setIsAdmin(groupRes.data.currentUser.role === 'ADMIN');
-          setCurrentUserId(groupRes.data.currentUser.userId);
+          setCurrentUserId(groupRes.data.currentUser.id ?? groupRes.data.currentUser.userId ?? null);
           setVotingStatus(groupRes.data.group.votingStatus);
           setVotingDeadlineState(groupRes.data.group.votingDeadline || null);
           if (groupRes.data.group.generationOptions) {
@@ -455,11 +455,15 @@ export default function PlannerPage() {
           const voteCount = votes[plan.id] || 0;
 
           const isRainySeason = (() => {
-            if (!group?.outingDate) return true;
-            const parts = group.outingDate.split('-');
-            if (parts.length < 2) return true;
-            const month = parseInt(parts[1]);
-            return [6, 7, 8].includes(month); // June, July, August
+            const targetDate = group?.outingDate;
+            if (!targetDate) {
+              const istMonth = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', month: 'numeric' }).format(new Date()));
+              return [6, 7, 8, 9].includes(istMonth);
+            }
+            const parts = targetDate.split('-');
+            if (parts.length < 2) return false;
+            const month = parseInt(parts[1], 10);
+            return [6, 7, 8, 9].includes(month); // Mumbai Monsoon: Jun-Sep
           })();
 
           const myTravel = plan.memberTravelMetrics?.find((mt: any) => mt.userId === currentUserId);
@@ -474,7 +478,7 @@ export default function PlannerPage() {
           const relaxStars = relaxCount >= 2 ? '⭐⭐⭐⭐⭐' : (relaxCount === 1 ? '⭐⭐⭐⭐☆' : '⭐⭐☆☆☆');
 
           return (
-            <Card key={plan.id} className="border border-stone-900/60 bg-stone-950/45 backdrop-blur-md shadow-lg rounded-[12px] flex flex-col justify-between h-auto xl:h-[1220px] snap-center snap-always w-[88vw] sm:w-[540px] md:w-[620px] xl:w-full flex-shrink-0 xl:flex-shrink pb-4 sm:pb-5">
+            <Card key={plan.id} className="border border-stone-900/60 bg-stone-950/45 backdrop-blur-md shadow-lg rounded-[12px] flex flex-col justify-between h-auto xl:h-full snap-center snap-always w-[88vw] sm:w-[540px] md:w-[620px] xl:w-full flex-shrink-0 xl:flex-shrink pb-4 sm:pb-5">
               <CardHeader className="pb-3 border-b border-stone-900/60 hidden xl:block">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                   <div className="space-y-1">
@@ -700,7 +704,7 @@ export default function PlannerPage() {
                       {isRainySeason && (
                         <div className="bg-[#DC143C]/5 border border-[#DC143C]/20 p-2.5 rounded-[6px] text-[8.5px] text-neutral-400 font-mono flex items-start gap-1.5 leading-snug">
                           <span className="text-[11px] leading-none">☔</span>
-                          <span><strong>Monsoon Active (July):</strong> Outdoor locations like parks/promenades are susceptible to rain. Re-generate with &quot;More Indoor&quot; if weather conditions worsen.</span>
+                          <span><strong>Monsoon Active (Jun–Sep):</strong> Outdoor locations like parks/promenades are susceptible to rain. Re-generate with &quot;More Indoor&quot; if weather conditions worsen.</span>
                         </div>
                       )}
 
@@ -778,7 +782,7 @@ export default function PlannerPage() {
 
                       {/* Confidence Metrics & Trade-offs */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-stone-900/20 border border-stone-900/60 p-4 rounded-[8px] font-mono text-[10px]">
-                        <div className="space-y-2.5 border-r border-stone-900/60 pr-2">
+                        <div className="space-y-2.5 border-b md:border-b-0 md:border-r border-stone-900/60 pb-3 md:pb-0 md:pr-2">
                           <h5 className="text-[8.5px] font-bold text-neutral-400 uppercase tracking-widest">Match Metrics</h5>
                           <div className="space-y-1">
                             <div className="flex justify-between items-center text-[9px]">
@@ -1391,7 +1395,7 @@ export default function PlannerPage() {
                 {isRainySeason && (
                   <div className="bg-[#DC143C]/5 border border-[#DC143C]/20 p-2.5 rounded-[6px] text-[8.5px] text-neutral-400 flex items-start gap-1.5 leading-snug">
                     <span className="text-[11px] leading-none">☔</span>
-                    <span><strong>Monsoon Active (July):</strong> Outdoor locations like parks/promenades are susceptible to rain. Re-generate with &quot;More Indoor&quot; if weather conditions worsen.</span>
+                    <span><strong>Monsoon Active (Jun–Sep):</strong> Outdoor locations like parks/promenades are susceptible to rain. Re-generate with &quot;More Indoor&quot; if weather conditions worsen.</span>
                   </div>
                 )}
 
@@ -1475,7 +1479,7 @@ export default function PlannerPage() {
 
                 {/* Match metrics & Tradeoffs */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-stone-900/20 border border-stone-900/60 p-4 rounded-[8px] text-[9px]">
-                  <div className="space-y-2.5 border-r border-stone-900/60 pr-2">
+                  <div className="space-y-2.5 border-b md:border-b-0 md:border-r border-stone-900/60 pb-3 md:pb-0 md:pr-2">
                     <h5 className="text-[8px] font-bold text-neutral-400 uppercase tracking-widest">Match Metrics</h5>
                     <div className="space-y-1">
                       <div className="flex justify-between items-center text-[9px]">

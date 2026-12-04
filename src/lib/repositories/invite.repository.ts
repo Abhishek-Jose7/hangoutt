@@ -23,33 +23,25 @@ export const inviteRepository = {
   },
 
   async findByCode(inviteCode: string): Promise<Invite | undefined> {
-    // 1. Try exact match first
-    let result = await db
+    const trimmed = inviteCode.trim().toUpperCase();
+    // 1. O(1) indexed lookup on uppercase normalized invite code
+    const direct = await db
       .select()
       .from(invites)
-      .where(eq(invites.inviteCode, inviteCode))
+      .where(and(eq(invites.inviteCode, trimmed), eq(invites.revoked, 0)))
       .limit(1);
-    if (result[0]) return result[0];
+    if (direct[0]) return direct[0];
 
-    // 2. Try case-insensitive exact match
-    result = await db
-      .select()
-      .from(invites)
-      .where(sql`lower(${invites.inviteCode}) = lower(${inviteCode})`)
-      .limit(1);
-    if (result[0]) return result[0];
-
-    // 3. Fallback: retrieve all non-revoked invites and do a confusable-tolerant match in memory
+    // 2. Fallback confusable-character tolerance for user-typed codes
+    const normalizedTarget = normalizeInviteCode(inviteCode);
     const activeInvites = await db
       .select()
       .from(invites)
       .where(eq(invites.revoked, 0));
-    
-    const targetNormalized = normalizeInviteCode(inviteCode);
-    const matched = activeInvites.find(
-      (inv: Invite) => normalizeInviteCode(inv.inviteCode) === targetNormalized
+
+    return activeInvites.find(
+      (inv: Invite) => normalizeInviteCode(inv.inviteCode) === normalizedTarget
     );
-    return matched;
   },
 
   async findByGroupId(groupId: string): Promise<Invite | undefined> {

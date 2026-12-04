@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { WebhookEvent } from '@clerk/nextjs/server';
 import { userRepository } from '@/lib/repositories/user.repository';
+import { hangoutApi, isHangoutApiConfigured } from '@/lib/cloudflare/hangoutApi';
 
 export async function POST(req: Request) {
   const WEBHOOK_SECRET = process.env.CLERK_WEBHOOK_SECRET;
@@ -23,9 +24,8 @@ export async function POST(req: Request) {
     return new NextResponse('Error occurred -- no svix headers', { status: 400 });
   }
 
-  // Get body
-  const payload = await req.json();
-  const body = JSON.stringify(payload);
+  // Read exact raw body bytes before Svix signature verification
+  const body = await req.text();
 
   // Create a new Svix instance with secret
   const wh = new Webhook(WEBHOOK_SECRET);
@@ -64,6 +64,13 @@ export async function POST(req: Request) {
     }
 
     try {
+      if (isHangoutApiConfigured()) {
+        await hangoutApi('/internal/users/sync', {
+          method: 'POST',
+          body: { user: { clerkId, email, name, imageUrl } },
+        });
+      }
+
       const existingUser = await userRepository.findByClerkId(clerkId);
 
       if (existingUser) {
@@ -99,8 +106,9 @@ export async function POST(req: Request) {
     }
 
     try {
-      // Cascade deletes (groupMembers, budgets, locations, votes) are configured on the FK.
-      // Note: groups.creator_id has no cascade — created groups will keep a dangling reference.
+      if (isHangoutApiConfigured()) {
+        await hangoutApi(`/internal/users/${encodeURIComponent(clerkId)}`, { method: 'DELETE' });
+      }
       await userRepository.deleteByClerkId(clerkId);
       console.log(`Deleted user record for clerkId: ${clerkId}`);
     } catch (err) {

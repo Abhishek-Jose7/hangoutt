@@ -7,6 +7,7 @@ import {
   getDefaultMumbaiOutingDate,
   getDefaultMumbaiOutingTime,
   getVenueZone,
+  isHangoutWorthyCandidate,
   isVenueOpenAtTime,
   validateCoordinates,
   type PlanningArea,
@@ -178,6 +179,7 @@ function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: num
 
 async function resolveLocation(input: QuickPlanInput): Promise<{
   area: PlanningArea;
+  prefetchedVenues?: any[];
   requiredVenueId?: string;
   requiredVenueName?: string;
   requiredVenueMatched?: boolean;
@@ -230,10 +232,10 @@ async function resolveLocation(input: QuickPlanInput): Promise<{
       requiredVenueMatched: true,
     };
   }
-  // Not in catalog: still honor the locality (build around the point), but we
-  // can't force an unknown venue into the plans.
+  // Not in catalog: still honor the locality (build around the point) and reuse prefetched venues.
   return {
     area: { lat: geo.lat, lng: geo.lng, name: input.location, radiusKm },
+    prefetchedVenues: nearby,
     requiredVenueName: input.location,
     requiredVenueMatched: false,
   };
@@ -263,15 +265,26 @@ export const quickPlanService = {
     const effectiveOutingTime = input.outingTime || getDefaultMumbaiOutingTime();
     const effectiveOutingDate = input.outingDate || getDefaultMumbaiOutingDate();
 
-    // Preflight viability: enough OPEN venues at the outing time, before we
-    // pay for a full engine run.
-    const areaVenues = await fetchAreaVenues(area.lat, area.lng, area.radiusKm);
+    // Preflight viability: enough OPEN, hangout-worthy venues at the outing time,
+    // before we pay for a full engine run.
+    const areaVenues = resolved.prefetchedVenues ?? await fetchAreaVenues(area.lat, area.lng, area.radiusKm);
+    const seenVenueIds = new Set<string>();
     const within = areaVenues.filter((v: any) => {
-      if (v.isHidden === 1) return false;
+      if (v.isHidden === 1 || seenVenueIds.has(v.id)) return false;
+      if (!isHangoutWorthyCandidate({
+        name: v.name,
+        category: String(v.category ?? ''),
+        rating: v.rating,
+        reviewCount: v.reviewCount,
+        address: v.address,
+      })) {
+        return false;
+      }
       if (haversineKm({ lat: v.lat, lng: v.lng }, area) > area.radiusKm) return false;
       const zone = getVenueZone(v.lat, v.lng, v.name, v.address || '');
       if (area.name === 'Bandra' && zone === 'BKC') return false;
       if (area.allowedZoneNames && !area.allowedZoneNames.includes(zone)) return false;
+      seenVenueIds.add(v.id);
       return true;
     });
     const openAtTime = within.filter((v: any) => isVenueOpenAtTime(

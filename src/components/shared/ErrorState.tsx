@@ -15,13 +15,13 @@ export default function ErrorState({
   retryText = 'Try Again',
 }: ErrorStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center p-8 gap-4 text-center border border-dashed border-red-200 bg-red-50/50 rounded-xl max-w-lg mx-auto my-6">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
+    <div className="flex flex-col items-center justify-center p-8 gap-4 text-center border border-dashed border-red-500/30 bg-red-950/20 rounded-xl max-w-lg mx-auto my-6">
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-red-400">
         <AlertCircle className="h-6 w-6" aria-hidden="true" />
       </div>
       <div>
-        <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-        <p className="mt-1 text-sm text-slate-500">{message}</p>
+        <h3 className="text-base font-semibold text-white">{title}</h3>
+        <p className="mt-1 text-sm text-stone-400">{message}</p>
       </div>
       {onRetry && (
         <Button onClick={onRetry} variant="destructive">

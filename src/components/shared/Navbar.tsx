@@ -1,30 +1,43 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { UserButton, useUser } from '@clerk/nextjs';
 import { Plus, LogIn, Clock, Users, Database, Sparkles } from 'lucide-react';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import CreateGroupDialog from './CreateGroupDialog';
 import JoinGroupDialog from './JoinGroupDialog';
-import { isAdminEmail } from '@/lib/auth/adminEmails';
+import { checkIsAdminAction } from '@/actions/admin';
 
 export default function Navbar() {
   const pathname = usePathname();
   const { user } = useUser();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
 
-  const userEmail = user?.primaryEmailAddress?.emailAddress ?? null;
-  const isAdmin = isAdminEmail(userEmail);
+  useEffect(() => {
+    let cancelled = false;
+    if (!user?.id) return;
+    checkIsAdminAction()
+      .then((res) => {
+        if (!cancelled && res.success) setIsAdmin(Boolean(res.data.isAdmin));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const effectiveIsAdmin = Boolean(user?.id) && isAdmin;
 
   const navItems = [
     { name: 'My Groups', href: '/groups', icon: Users },
     { name: 'Quick Plan', href: '/quick-plan', icon: Sparkles },
     { name: 'History', href: '/history', icon: Clock },
-    ...(isAdmin ? [{ name: 'Admin Places', href: '/admin/places', icon: Database }] : []),
+    ...(effectiveIsAdmin ? [{ name: 'Admin Places', href: '/admin/places', icon: Database }] : []),
   ];
 
   return (

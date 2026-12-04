@@ -38,7 +38,11 @@ export const apiResponse = {
       };
     }
 
-    const message = err instanceof Error ? err.message : 'An unexpected server error occurred.';
+    console.error('[apiResponse] Unhandled error:', err);
+    const isProd = process.env.NODE_ENV === 'production';
+    const message = !isProd && err instanceof Error
+      ? err.message
+      : 'An unexpected server error occurred.';
     return {
       success: false,
       error: {
