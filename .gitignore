@@ -32,9 +32,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
-# vercel
+# vercel & build caches
 .vercel
+/.open-next/
 
 # typescript
 *.tsbuildinfo
@@ -45,11 +47,23 @@ next-env.d.ts
 # local SQLite DB — local.db is committed so Vercel can bundle it as a
 # read-only places catalog seed. Journals stay gitignored.
 local.db-*
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-*
 
 # Cloudflare Wrangler state
 .wrangler/
 .dev.vars
+.dev.vars.*
 
-# Temporary SQL cleanups
+# Temporary SQL cleanups & logs
 cleanup.sql
 cleanup_keys.sql
+*.log
+
+# Scraper scripts, raw Places scrape caches, CSVs & Python cache
+/scraper/
+__pycache__/
+*.py[cod]

@@ -218,6 +218,20 @@
       "when": 1791000000000,
       "tag": "0033_audit_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1791086400000,
+      "tag": "0034_open_mmr_hangouts",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1791086500000,
+      "tag": "0035_mmr_landmark_categories",
+      "breakpoints": true
     }
   ]
 }

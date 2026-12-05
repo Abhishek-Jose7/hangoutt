@@ -612,6 +612,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-09-25T06:20:43.317Z"
+    },
+    {
+      "id": "ceaf9010-95a1-42cf-8385-9d3b38641649",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "long timee",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"drizzle/migrations/0029_add_indexes.sql\",\"drizzle/migrations/0033_audit_fixes.sql\",\"drizzle/migrations/meta/_journal.json\",\"eslint.config.mjs\",\"local.db\",\"package.json\",\"public/images/venues/GOOGLE_ChIJ79f2HxXJ5zsRDG_Wh5odPUA.jpg\",\"public/images/venues/GOOGLE_ChIJC7TTYyzP5zsRbG5OunTJQnA.jpg\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-04T18:53:13.651Z"
     }
   ]
 }
