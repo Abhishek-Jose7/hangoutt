@@ -2707,6 +2707,7 @@ async function getAdminPlacesWorker(request: Request, env: Env) {
 
       return {
         ...r,
+        imageUrl: r.imageUrl || getCategoryImageUrl(r.categories, r.name),
         zoneName,
         isFeatured: r.isFeatured === 1 || r.isFeatured === true ? 1 : 0,
         isHidden: r.isHidden === 1 || r.isHidden === true ? 1 : 0,
@@ -3646,7 +3647,11 @@ async function handlePlacesByZone(request: Request, env: Env) {
     .bind(lat - latDiff, lat + latDiff, lng - lngDiff, lng + lngDiff)
     .all<any>();
 
-  const body = JSON.stringify({ success: true, data: rs.results ?? [] });
+  const enriched = (rs.results ?? []).map((r: any) => ({
+    ...r,
+    imageUrl: r.imageUrl || getCategoryImageUrl(r.categories || r.category, r.name),
+  }));
+  const body = JSON.stringify({ success: true, data: enriched });
   zonePlacesMemoryCache.set(cacheKey, { body, expiresAt: Date.now() + ZONE_PLACES_MEMORY_CACHE_MS });
   if (zonePlacesMemoryCache.size > 48) {
     const oldestKey = zonePlacesMemoryCache.keys().next().value;

@@ -648,6 +648,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-05T18:32:43.982Z"
+    },
+    {
+      "id": "adc50264-7083-4d7c-bb4d-327e19536b93",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "haha",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"local.db\",\"package-lock.json\",\"package.json\",\"src/app/(app)/admin/places/page.tsx\",\"src/app/(app)/groups/[id]/page.tsx\",\"src/app/(app)/planner/[groupId]/page.tsx\",\"src/app/(app)/quick-plan/page.tsx\",\"src/app/api/places/photo/route.ts\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-05T19:36:05.316Z"
     }
   ]
 }
