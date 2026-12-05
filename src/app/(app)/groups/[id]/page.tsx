@@ -22,6 +22,7 @@ import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/skeleton';
 import { WorkspaceSkeleton } from '@/components/shared/BasicSkeleton';
+import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 
 const AVAILABLE_VIBES = [
   'CHILL', 'CREATIVE', 'FOODIE', 'CULTURAL', 'COMPETITIVE', 'ROMANTIC', 'LUXURY', 'BUDGET', 'ADVENTUROUS'
@@ -72,18 +73,7 @@ function getPlanBackgroundImage(plan: any): string {
 }
 
 function getFallbackImageUrl(category: string, name?: string): string {
-  const cat = (category ?? '').toUpperCase();
-  const seed = (name || 'mumbai').split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-  const cafeImgs = [
-    'https://images.unsplash.com/photo-1554118811-1e0d58224f24?w=600&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1551024709-8f23befc6f87?w=600&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1511512578047-dfb367046420?w=600&auto=format&fit=crop&q=80',
-  ];
-  if (['CAFE', 'RESTAURANT', 'DESSERT', 'ARCADE', 'PARK'].includes(cat)) {
-    return cafeImgs[seed % cafeImgs.length];
-  }
-  return '/images/mumbai_map.webp';
+  return getCategoryImageUrl(category, name);
 }
 
 function getSlotImageUrl(slot: any): string {
@@ -163,10 +153,10 @@ export default function GroupDetailsPage() {
   const params = useParams();
   const router = useRouter();
   const groupId = params.id as string;
-  
+
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  
+
   // Form states
   const [budgetVal, setBudgetVal] = useState('');
   const [travelIncluded, setTravelIncluded] = useState(true);
@@ -175,7 +165,7 @@ export default function GroupDetailsPage() {
   const [addressVal, setAddressVal] = useState('');
   const [selectedVibes, setSelectedVibes] = useState<string[]>([]);
   const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
-  
+
   const [isSubmittingBudget, setIsSubmittingBudget] = useState(false);
   const [isSubmittingLocation, setIsSubmittingLocation] = useState(false);
   const [isSubmittingVibes, setIsSubmittingVibes] = useState(false);
@@ -229,13 +219,13 @@ export default function GroupDetailsPage() {
           setLngVal(res.data.currentUser.location.lng.toString());
           setAddressVal(res.data.currentUser.location.locationName || `${res.data.currentUser.location.lat}, ${res.data.currentUser.location.lng}`);
         }
-        
+
         // Retrieve vibes of the current user from member registry
         const currentMember = res.data.members.find((m: any) => m.userId === res.data.currentUser.id);
         if (currentMember && currentMember.vibes) {
           try {
             setSelectedVibes(JSON.parse(currentMember.vibes));
-          } catch (_e) {}
+          } catch (_e) { }
         }
 
         // If plans are generated, load plans, vote counts, and user's vote
@@ -362,7 +352,7 @@ export default function GroupDetailsPage() {
       setIsSubmittingBudget(false);
       return;
     }
-    
+
     try {
       const res = await submitBudget({
         groupId: groupId,
@@ -498,7 +488,7 @@ export default function GroupDetailsPage() {
   const handleUnifiedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmittingDetails(true);
-    
+
     try {
       const budgetAmount = parseInt(budgetVal) || 2000;
       if (budgetAmount < 200) {
@@ -526,10 +516,10 @@ export default function GroupDetailsPage() {
       if (budgetRes.success && locationRes.success && vibesRes.success) {
         toast.success("Group details synced successfully!");
       } else {
-        const errorMsg = (!budgetRes.success ? (budgetRes as any).error?.message : '') || 
-                         (!locationRes.success ? (locationRes as any).error?.message : '') || 
-                         (!vibesRes.success ? (vibesRes as any).error?.message : '') || 
-                         "Details failed to save";
+        const errorMsg = (!budgetRes.success ? (budgetRes as any).error?.message : '') ||
+          (!locationRes.success ? (locationRes as any).error?.message : '') ||
+          (!vibesRes.success ? (vibesRes as any).error?.message : '') ||
+          "Details failed to save";
         toast.error(errorMsg);
       }
       await loadData();
@@ -547,7 +537,7 @@ export default function GroupDetailsPage() {
     try {
       const res = await generatePlan(groupId, options);
       console.log('generatePlan response:', res);
-      
+
       if (!res.success) {
         toast.error(res.error.message || 'Failed to generate itineraries');
         setIsGenerating(false);
@@ -624,7 +614,7 @@ export default function GroupDetailsPage() {
   };
 
   const toggleVibe = (vibe: string) => {
-    setSelectedVibes(prev => 
+    setSelectedVibes(prev =>
       prev.includes(vibe) ? prev.filter(v => v !== vibe) : [...prev, vibe]
     );
   };
@@ -659,7 +649,7 @@ export default function GroupDetailsPage() {
   if (currentMember && currentMember.vibes) {
     try {
       hasVibes = JSON.parse(currentMember.vibes).length > 0;
-    } catch (_e) {}
+    } catch (_e) { }
   }
 
   // State checks
@@ -673,7 +663,7 @@ export default function GroupDetailsPage() {
   return (
     <main className="relative min-h-screen pt-10 pb-24 md:pb-10 bg-black text-[#e5e2e1] overflow-x-hidden">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-6 relative z-10">
-        
+
         {/* Protocol Header */}
         <div className="border-l-4 border-[#DC143C] pl-6 py-3 bg-[#0e0e0e]/40 rounded-r-[4px] flex flex-col md:flex-row md:items-center md:justify-between gap-4 animate-in fade-in slide-in-from-top-3 duration-300">
           <div className="flex-1 min-w-0">
@@ -691,13 +681,13 @@ export default function GroupDetailsPage() {
               <code className="bg-[#DC143C]/10 border border-[#DC143C]/30 px-2 py-0.5 rounded-[4px] text-[#DC143C] font-mono select-all font-bold text-[11px] tracking-wide">{group.inviteCode}</code>
             </p>
           </div>
-          
+
           <div className="flex flex-wrap items-center gap-2">
             {group.status !== 'COMPLETED' && group.status !== 'ARCHIVED' && group.status !== 'VOTING' && (
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={handleShareCode} 
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleShareCode}
                 className="border-[#353534] bg-[#1c1b1b]/55 hover:bg-stone-900 text-neutral-300 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-4 py-2.5 gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-md"
               >
                 <Share2 className="h-3.5 w-3.5 text-[#DC143C]" />
@@ -800,115 +790,115 @@ export default function GroupDetailsPage() {
                 const winner = plans.find((p: any) => p.id === group.winningPlanId) || plans[0];
                 return (
                   <>
-                  <LiveDayView
-                    planName={winner.name}
-                    meetupZone={winner.meetupZone}
-                    outingDate={group.outingDate}
-                    slots={(winner.slots ?? []).map((s: any) => ({
-                      slotOrder: s.slotOrder,
-                      name: s.name,
-                      venueName: s.venueName,
-                      category: s.category,
-                      arrivalTime: s.arrivalTime,
-                      durationMinutes: s.durationMinutes,
-                      estimatedCostPerHead: s.estimatedCostPerHead,
-                      note: s.note,
-                      link: s.link,
-                    }))}
-                  />
-                  <Card className="relative overflow-hidden border border-[#00E1AB]/20 rounded-[8px] bg-[#0e0e0e]/80 backdrop-blur-md shadow-lg p-6 space-y-6">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-[#00E1AB]/5 rounded-full blur-3xl pointer-events-none" />
-                    
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#353534] pb-4">
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-[#00E1AB] tracking-widest flex items-center gap-1 font-mono">
-                          <Award className="h-3.5 w-3.5 text-[#00E1AB]" /> Final Outing Protocol
-                        </span>
-                        <h2 className="text-lg font-bold text-white mt-1 uppercase tracking-wide font-mono">{winner.name}</h2>
-                        <p className="text-xs text-neutral-400 mt-0.5 font-sans leading-relaxed tracking-wide">{winner.tagline}</p>
-                      </div>
-                      
-                      <Badge className="bg-[#00E1AB]/10 text-[#00E1AB] border border-[#00E1AB]/20 rounded-[4px] flex items-center gap-1.5 text-[9px] font-mono font-bold py-1 px-3 uppercase tracking-widest">
-                        <Check className="h-3.5 w-3.5" /> Outing Locked
-                      </Badge>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                      {/* Left: Final Itinerary slots flow */}
-                      <div className="lg:col-span-2 space-y-4">
-                        <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#DC143C] flex items-center gap-1.5 font-mono">
-                          📍 Primary Node: {winner.meetupZone.toUpperCase()}
-                        </h3>
-                        
-                        <div className="flex flex-col items-stretch justify-start py-2 space-y-3">
-                          {winner.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number) => (
-                            <React.Fragment key={sIdx}>
-                              <div className="flex items-start gap-4 p-4 bg-[#1c1b1b] border border-[#353534] rounded-[4px]">
-                                <span className="flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#00E1AB]/10 text-[#00E1AB] text-xs font-mono font-bold border border-[#00E1AB]/20 shrink-0">
-                                  {slot.slotOrder}
-                                </span>
-                                <div className="space-y-1">
-                                  <h4 className="text-sm font-bold text-white leading-snug font-mono">{slot.name.toUpperCase()}</h4>
-                                  <p className="text-[10px] text-neutral-400 uppercase font-mono tracking-widest">
-                                    {slot.category} • {slot.arrivalTime} ({slot.durationMinutes}M)
-                                  </p>
-                                  {slot.note && (
-                                    <p className="text-[11px] text-neutral-400 font-sans leading-relaxed italic mt-1.5">
-                                      &ldquo;{slot.note}&rdquo;
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                              {sIdx < (winner.slots.length - 1) && (
-                                <div className="flex justify-center my-0.5">
-                                  <span className="text-[#00E1AB]/60 font-black text-sm">↓</span>
-                                </div>
-                              )}
-                            </React.Fragment>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Right: Summary details */}
-                      <div className="space-y-4 bg-[#1c1b1b] border border-[#353534] rounded-[4px] p-5 h-fit text-[11px]">
-                        <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#DC143C] font-mono">Itinerary Analysis</h3>
-                        
-                        <div className="divide-y divide-[#353534] text-[11px] font-mono space-y-3">
-                          <div className="flex justify-between py-2">
-                            <span className="text-neutral-400">ESTIMATED COST</span>
-                            <span className="font-extrabold text-white">₹{winner.totalEstimatedCostPerHead} / PERSON</span>
-                          </div>
-                          <div className="flex justify-between py-2">
-                            <span className="text-neutral-400">COMMUTE TIME</span>
-                            <span className="font-extrabold text-white">~{winner.avgCabTime} MINS</span>
-                          </div>
-                          <div className="flex justify-between py-2">
-                            <span className="text-neutral-400">ITINERARY SCORE</span>
-                            <span className="font-extrabold text-[#DC143C]">{(winner.score * 10).toFixed(1)}/10</span>
-                          </div>
-                          <div className="flex justify-between py-2 border-b border-[#353534]">
-                            <span className="text-neutral-400">MEETUP ZONE</span>
-                            <span className="font-extrabold text-white uppercase">{winner.meetupZone}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </Card>
-
-                  {/* Post-outing feedback */}
-                  {historyRecord && (
-                    <OutingFeedback
-                      historyId={historyRecord.id}
-                      groupId={groupId}
-                      planId={winner?.id}
-                      slots={(winner?.slots ?? []).sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => ({
-                        id: s.id,
+                    <LiveDayView
+                      planName={winner.name}
+                      meetupZone={winner.meetupZone}
+                      outingDate={group.outingDate}
+                      slots={(winner.slots ?? []).map((s: any) => ({
+                        slotOrder: s.slotOrder,
                         name: s.name,
-                        placeId: s.venueId,
+                        venueName: s.venueName,
                         category: s.category,
+                        arrivalTime: s.arrivalTime,
+                        durationMinutes: s.durationMinutes,
+                        estimatedCostPerHead: s.estimatedCostPerHead,
+                        note: s.note,
+                        link: s.link,
                       }))}
                     />
-                  )}
+                    <Card className="relative overflow-hidden border border-[#00E1AB]/20 rounded-[8px] bg-[#0e0e0e]/80 backdrop-blur-md shadow-lg p-6 space-y-6">
+                      <div className="absolute top-0 right-0 w-32 h-32 bg-[#00E1AB]/5 rounded-full blur-3xl pointer-events-none" />
+
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#353534] pb-4">
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-[#00E1AB] tracking-widest flex items-center gap-1 font-mono">
+                            <Award className="h-3.5 w-3.5 text-[#00E1AB]" /> Final Outing Protocol
+                          </span>
+                          <h2 className="text-lg font-bold text-white mt-1 uppercase tracking-wide font-mono">{winner.name}</h2>
+                          <p className="text-xs text-neutral-400 mt-0.5 font-sans leading-relaxed tracking-wide">{winner.tagline}</p>
+                        </div>
+
+                        <Badge className="bg-[#00E1AB]/10 text-[#00E1AB] border border-[#00E1AB]/20 rounded-[4px] flex items-center gap-1.5 text-[9px] font-mono font-bold py-1 px-3 uppercase tracking-widest">
+                          <Check className="h-3.5 w-3.5" /> Outing Locked
+                        </Badge>
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        {/* Left: Final Itinerary slots flow */}
+                        <div className="lg:col-span-2 space-y-4">
+                          <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#DC143C] flex items-center gap-1.5 font-mono">
+                            📍 Primary Node: {winner.meetupZone.toUpperCase()}
+                          </h3>
+
+                          <div className="flex flex-col items-stretch justify-start py-2 space-y-3">
+                            {winner.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number) => (
+                              <React.Fragment key={sIdx}>
+                                <div className="flex items-start gap-4 p-4 bg-[#1c1b1b] border border-[#353534] rounded-[4px]">
+                                  <span className="flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#00E1AB]/10 text-[#00E1AB] text-xs font-mono font-bold border border-[#00E1AB]/20 shrink-0">
+                                    {slot.slotOrder}
+                                  </span>
+                                  <div className="space-y-1">
+                                    <h4 className="text-sm font-bold text-white leading-snug font-mono">{slot.name.toUpperCase()}</h4>
+                                    <p className="text-[10px] text-neutral-400 uppercase font-mono tracking-widest">
+                                      {slot.category} • {slot.arrivalTime} ({slot.durationMinutes}M)
+                                    </p>
+                                    {slot.note && (
+                                      <p className="text-[11px] text-neutral-400 font-sans leading-relaxed italic mt-1.5">
+                                        &ldquo;{slot.note}&rdquo;
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                {sIdx < (winner.slots.length - 1) && (
+                                  <div className="flex justify-center my-0.5">
+                                    <span className="text-[#00E1AB]/60 font-black text-sm">↓</span>
+                                  </div>
+                                )}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Right: Summary details */}
+                        <div className="space-y-4 bg-[#1c1b1b] border border-[#353534] rounded-[4px] p-5 h-fit text-[11px]">
+                          <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#DC143C] font-mono">Itinerary Analysis</h3>
+
+                          <div className="divide-y divide-[#353534] text-[11px] font-mono space-y-3">
+                            <div className="flex justify-between py-2">
+                              <span className="text-neutral-400">ESTIMATED COST</span>
+                              <span className="font-extrabold text-white">₹{winner.totalEstimatedCostPerHead} / PERSON</span>
+                            </div>
+                            <div className="flex justify-between py-2">
+                              <span className="text-neutral-400">COMMUTE TIME</span>
+                              <span className="font-extrabold text-white">~{winner.avgCabTime} MINS</span>
+                            </div>
+                            <div className="flex justify-between py-2">
+                              <span className="text-neutral-400">ITINERARY SCORE</span>
+                              <span className="font-extrabold text-[#DC143C]">{(winner.score * 10).toFixed(1)}/10</span>
+                            </div>
+                            <div className="flex justify-between py-2 border-b border-[#353534]">
+                              <span className="text-neutral-400">MEETUP ZONE</span>
+                              <span className="font-extrabold text-white uppercase">{winner.meetupZone}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </Card>
+
+                    {/* Post-outing feedback */}
+                    {historyRecord && (
+                      <OutingFeedback
+                        historyId={historyRecord.id}
+                        groupId={groupId}
+                        planId={winner?.id}
+                        slots={(winner?.slots ?? []).sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => ({
+                          id: s.id,
+                          name: s.name,
+                          placeId: s.venueId,
+                          category: s.category,
+                        }))}
+                      />
+                    )}
                   </>
                 );
               })()
@@ -922,16 +912,15 @@ export default function GroupDetailsPage() {
                       <Sparkles className="h-3.5 w-3.5" />
                       ITINERARY OPTIONS
                     </span>
-                    <Badge variant="outline" className={`rounded-[4px] py-0.5 px-2.5 text-[9px] font-mono font-bold uppercase tracking-widest ${
-                      group.votingStatus === 'OPEN' 
-                        ? 'bg-[#DC143C]/10 text-[#DC143C] border-[#DC143C]/20 animate-pulse' 
-                        : 'bg-stone-900/40 text-neutral-400 border-stone-850'
-                    }`}>
+                    <Badge variant="outline" className={`rounded-[4px] py-0.5 px-2.5 text-[9px] font-mono font-bold uppercase tracking-widest ${group.votingStatus === 'OPEN'
+                      ? 'bg-[#DC143C]/10 text-[#DC143C] border-[#DC143C]/20 animate-pulse'
+                      : 'bg-stone-900/40 text-neutral-400 border-stone-850'
+                      }`}>
                       VOTING: {group.votingStatus.replace('_', ' ')}
                     </Badge>
                   </div>
 
-                  <div 
+                  <div
                     ref={carouselRef}
                     className="flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth scrollbar-none pb-4"
                     style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
@@ -951,7 +940,7 @@ export default function GroupDetailsPage() {
 
                       return (
                         <div key={plan.id} className="w-full shrink-0 snap-center snap-always px-1">
-                          <Card 
+                          <Card
                             style={{
                               backgroundImage: `linear-gradient(to bottom, rgba(14, 14, 14, 0.4) 0%, rgba(14, 14, 14, 0.95) 75%, rgba(14, 14, 14, 1) 100%), url(${getPlanBackgroundImage(plan)})`,
                               backgroundSize: 'cover',
@@ -985,14 +974,14 @@ export default function GroupDetailsPage() {
                                     <h3 className="text-[13.5px] font-sans font-extrabold text-white leading-tight uppercase tracking-wide truncate max-w-[130px]">
                                       {plan.name} <span className="font-medium text-neutral-400 normal-case">({idx === 0 ? 'Optimal' : plan.meetupZone})</span>
                                     </h3>
-                                    
+
                                     {/* Votes Badge */}
                                     <div className="bg-[#DC143C]/10 border border-[#DC143C]/20 text-[#DC143C] rounded-[4px] flex items-center gap-1 text-[8.5px] font-mono font-bold px-1.5 py-0.5 uppercase tracking-widest shrink-0">
                                       <Vote className="h-3 w-3 text-[#DC143C]" />
                                       <span>{voteCount} votes</span>
                                     </div>
                                   </div>
-                                  
+
                                   <p className="text-[10px] text-neutral-400 font-sans tracking-wide leading-snug line-clamp-2 mt-1">
                                     {plan.tagline}
                                   </p>
@@ -1108,11 +1097,10 @@ export default function GroupDetailsPage() {
                                     e.stopPropagation();
                                     handleVoteCast(plan.id);
                                   }}
-                                  className={`w-full font-sans font-extrabold rounded-[6px] uppercase tracking-widest text-[9.5px] py-3.5 transition-all duration-200 cursor-pointer ${
-                                    userVotedPlanId === plan.id
-                                      ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/20 text-[#00E1AB]'
-                                      : 'bg-[#DC143C] hover:bg-[#B80F2E] text-black font-black'
-                                  }`}
+                                  className={`w-full font-sans font-extrabold rounded-[6px] uppercase tracking-widest text-[9.5px] py-3.5 transition-all duration-200 cursor-pointer ${userVotedPlanId === plan.id
+                                    ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/20 text-[#00E1AB]'
+                                    : 'bg-[#DC143C] hover:bg-[#B80F2E] text-black font-black'
+                                    }`}
                                 >
                                   {userVotedPlanId === plan.id ? (
                                     <>
@@ -1142,32 +1130,31 @@ export default function GroupDetailsPage() {
 
                   {/* Carousel Indicators */}
                   <div className="flex justify-between items-center px-1.5">
-                    <Button 
-                      variant="outline" 
-                      size="xs" 
-                      disabled={activePlanIdx === 0} 
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={activePlanIdx === 0}
                       onClick={() => scrollToPlan(activePlanIdx - 1)}
                       className="border-[#353534] bg-stone-950/50 hover:bg-stone-900 text-neutral-300 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] h-7 px-3.5 cursor-pointer animate-none"
                     >
                       Prev
                     </Button>
-                    
+
                     <div className="flex gap-2">
                       {plans.map((_, idx) => (
-                        <span 
-                          key={idx} 
+                        <span
+                          key={idx}
                           onClick={() => scrollToPlan(idx)}
-                          className={`h-2 w-2 rounded-full cursor-pointer transition-all duration-300 ${
-                            idx === activePlanIdx ? 'bg-[#DC143C] scale-125' : 'bg-stone-900 hover:bg-stone-850'
-                          }`}
+                          className={`h-2 w-2 rounded-full cursor-pointer transition-all duration-300 ${idx === activePlanIdx ? 'bg-[#DC143C] scale-125' : 'bg-stone-900 hover:bg-stone-850'
+                            }`}
                         />
                       ))}
                     </div>
 
-                    <Button 
-                      variant="outline" 
-                      size="xs" 
-                      disabled={activePlanIdx === plans.length - 1} 
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={activePlanIdx === plans.length - 1}
                       onClick={() => scrollToPlan(activePlanIdx + 1)}
                       className="border-[#353534] bg-stone-950/50 hover:bg-stone-900 text-neutral-300 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] h-7 px-3.5 cursor-pointer animate-none"
                     >
@@ -1183,7 +1170,7 @@ export default function GroupDetailsPage() {
                       return (
                         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
                           <div className="bg-[#0e0e0e] border border-[#353534] rounded-lg max-w-xl w-full max-h-[90vh] p-6 relative flex flex-col gap-5 text-white shadow-2xl">
-                            
+
                             {/* Header */}
                             <div className="flex items-center justify-between border-b border-[#353534]/50 pb-3 shrink-0">
                               <div>
@@ -1238,7 +1225,7 @@ export default function GroupDetailsPage() {
                                           </p>
                                         )}
                                       </div>
-                                      
+
                                       <div className="shrink-0 w-[84px] h-[48px] relative rounded-[4px] overflow-hidden border border-neutral-850 bg-neutral-900 self-start mt-0.5">
                                         <img
                                           src={getSlotImageUrl(slot)}
@@ -1290,8 +1277,8 @@ export default function GroupDetailsPage() {
                     const placesText = plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => s.name).join(' → ') || 'No places specified';
 
                     return (
-                      <Card 
-                        key={plan.id} 
+                      <Card
+                        key={plan.id}
                         style={{
                           backgroundImage: `linear-gradient(to bottom, rgba(14, 14, 14, 0.4) 0%, rgba(14, 14, 14, 0.95) 60%, rgba(14, 14, 14, 1) 100%), url(${getPlanBackgroundImage(plan)})`,
                           backgroundSize: 'cover',
@@ -1368,7 +1355,7 @@ export default function GroupDetailsPage() {
                           {/* Timeline Section */}
                           <div className="pt-4 border-t border-[#353534]/55 text-left">
                             <h4 className="text-[9px] font-mono font-bold uppercase tracking-widest text-[#DC143C] mb-3.5">ITINERARY TIMELINE</h4>
-                            
+
                             <div className="relative border-l border-dashed border-[#DC143C]/35 pl-4 ml-1.5 space-y-4">
                               {plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).slice(0, 2).map((slot: any, sIdx: number) => (
                                 <div key={sIdx} className="relative flex justify-between items-start gap-2.5">
@@ -1429,14 +1416,13 @@ export default function GroupDetailsPage() {
                           <Button
                             disabled={isCasting || userVotedPlanId === plan.id}
                             onClick={(e) => {
-                               e.stopPropagation();
-                               handleVoteCast(plan.id);
+                              e.stopPropagation();
+                              handleVoteCast(plan.id);
                             }}
-                            className={`w-full font-sans font-extrabold rounded-[8px] uppercase tracking-widest text-[9.5px] py-3.5 shadow-md transition-all duration-200 cursor-pointer ${
-                              userVotedPlanId === plan.id
-                                ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/20 text-[#00E1AB]'
-                                : 'bg-[#DC143C] hover:bg-[#B80F2E] text-black font-black'
-                            }`}
+                            className={`w-full font-sans font-extrabold rounded-[8px] uppercase tracking-widest text-[9.5px] py-3.5 shadow-md transition-all duration-200 cursor-pointer ${userVotedPlanId === plan.id
+                              ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/20 text-[#00E1AB]'
+                              : 'bg-[#DC143C] hover:bg-[#B80F2E] text-black font-black'
+                              }`}
                           >
                             {userVotedPlanId === plan.id ? (
                               <>
@@ -1477,8 +1463,8 @@ export default function GroupDetailsPage() {
                               <span className="text-neutral-400 font-mono font-bold">{pVotes} ({pct.toFixed(0)}%)</span>
                             </div>
                             <div className="h-1.5 bg-neutral-950 rounded-full overflow-hidden">
-                              <div 
-                                className="h-full bg-[#DC143C] transition-all duration-500 rounded-full" 
+                              <div
+                                className="h-full bg-[#DC143C] transition-all duration-500 rounded-full"
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
@@ -1575,18 +1561,18 @@ export default function GroupDetailsPage() {
         {/* 4. Details Submission & Member overview (Locked post-generation to avoid clutter) */}
         {!isVotingOrClosed && (
           <div className="flex flex-col md:grid md:grid-cols-12 gap-6 pt-4 text-left">
-            
+
             {/* Left: Sidebar Member Sync Status */}
             <aside className="md:col-span-3 space-y-6">
-              
+
               {/* Member Sync Card */}
               <div className="bg-[#0e0e0e]/80 backdrop-blur-md border border-[#353534] p-6 relative overflow-hidden rounded-[8px]">
                 <div className="scanning-line opacity-20" />
-                
+
                 <h3 className="font-mono text-xs font-bold text-[#DC143C] uppercase mb-6 flex justify-between items-center tracking-wider">
                   Member Sync
                   <span className="text-neutral-400 text-[9px] font-bold">
-                    {members.length > 0 
+                    {members.length > 0
                       ? Math.round((members.filter((m: any) => submittedBudgetUserIds.includes(m.userId) && locations.some((l: any) => l.userId === m.userId)).length / members.length) * 100)
                       : 0}% ACTIVE
                   </span>
@@ -1690,7 +1676,7 @@ export default function GroupDetailsPage() {
 
             {/* Center/Right: Data Collection Flow */}
             <form onSubmit={handleUnifiedSubmit} className="md:col-span-9 space-y-6">
-              
+
               {/* Protocol Step 1: Location */}
               <section className="bg-[#0e0e0e]/80 backdrop-blur-md border border-[#353534] rounded-[8px] overflow-hidden">
                 <div className="flex items-center justify-between px-5 py-3 border-b border-[#353534] bg-[#1c1b1b]">
@@ -1708,15 +1694,15 @@ export default function GroupDetailsPage() {
                   <div className="relative h-40 w-full bg-[#1c1b1b] border border-[#353534] rounded-[4px] overflow-hidden flex flex-col justify-center px-6 sm:px-10 space-y-5">
                     <div className="absolute inset-0 opacity-20 pointer-events-none"></div>
                     <div className="scanning-line opacity-10"></div>
-                    
+
                     <div className="space-y-1.5 relative z-10">
                       <label className="font-mono text-[8.5px] text-[#DC143C] uppercase tracking-widest font-bold">Locality in Mumbai, Navi Mumbai or Thane</label>
                       <div className="relative flex items-center">
-                        <Input 
+                        <Input
                           value={addressVal}
                           onChange={(e) => setAddressVal(e.target.value)}
-                          className="w-full bg-black/60 border border-[#353534] py-5 pl-10 pr-24 text-xs font-mono focus-visible:ring-[#DC143C] focus-visible:border-[#DC143C] text-white rounded-[4px]" 
-                          placeholder="e.g. Bandra West, Thane West, Vashi, Colaba..." 
+                          className="w-full bg-black/60 border border-[#353534] py-5 pl-10 pr-24 text-xs font-mono focus-visible:ring-[#DC143C] focus-visible:border-[#DC143C] text-white rounded-[4px]"
+                          placeholder="e.g. Bandra West, Thane West, Vashi, Colaba..."
                           type="text"
                           required
                           disabled={isSubmittingDetails}
@@ -1737,7 +1723,7 @@ export default function GroupDetailsPage() {
               </section>
 
               <div className="grid md:grid-cols-2 gap-6">
-                
+
                 {/* Protocol Step 2: Budget */}
                 <section className="bg-[#0e0e0e]/80 backdrop-blur-md border border-[#353534] rounded-[8px] flex flex-col overflow-hidden">
                   <div className="flex items-center justify-between px-5 py-3 border-b border-[#353534] bg-[#1c1b1b]">
@@ -1755,11 +1741,11 @@ export default function GroupDetailsPage() {
                     <label className="font-mono text-[8.5px] text-neutral-500 uppercase tracking-widest font-bold">Max Budget (INR)</label>
                     <div className="relative flex items-center">
                       <span className="absolute left-3 text-neutral-400 font-mono text-xs">₹</span>
-                      <Input 
+                      <Input
                         value={budgetVal}
                         onChange={(e) => setBudgetVal(e.target.value)}
-                        className="w-full bg-black/60 border border-[#353534] py-5 pl-7 pr-4 text-xs font-mono focus-visible:ring-[#DC143C] focus-visible:border-[#DC143C] text-white rounded-[4px]" 
-                        placeholder="Enter your maximum budget" 
+                        className="w-full bg-black/60 border border-[#353534] py-5 pl-7 pr-4 text-xs font-mono focus-visible:ring-[#DC143C] focus-visible:border-[#DC143C] text-white rounded-[4px]"
+                        placeholder="Enter your maximum budget"
                         type="number"
                         min="50"
                         max="100000"
@@ -1801,12 +1787,12 @@ export default function GroupDetailsPage() {
                       const isSelected = selectedVibes.includes(vibe);
                       return (
                         <label key={vibe} className="cursor-pointer">
-                          <input 
-                            type="checkbox" 
+                          <input
+                            type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleVibe(vibe)}
                             disabled={isSubmittingDetails}
-                            className="peer sr-only" 
+                            className="peer sr-only"
                           />
                           <span className="inline-block px-3 py-1.5 font-mono text-[9px] font-bold border border-[#353534] bg-[#1c1b1b] text-neutral-400 peer-checked:border-[#DC143C] peer-checked:text-[#DC143C] peer-checked:bg-[#DC143C]/10 transition-all uppercase rounded-[4px] hover:border-stone-850">
                             {vibe}
@@ -1826,15 +1812,14 @@ export default function GroupDetailsPage() {
                     Your location, budget threshold, and vibe criteria are compiled privately to isolate a coordinates centroid and optimal itineraries.
                   </p>
                 </div>
-                
-                <Button 
-                  type="submit" 
+
+                <Button
+                  type="submit"
                   disabled={isSubmittingDetails || isSubmittingBudget || isSubmittingLocation || isSubmittingVibes}
-                  className={`w-full md:w-auto px-10 py-5 font-mono font-bold text-sm uppercase tracking-widest hover:scale-105 active:scale-95 transition-all rounded-[4px] flex items-center justify-center gap-3 cursor-pointer ${
-                    hasSubmittedSelf 
-                      ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/30 text-[#00E1AB] hover:bg-[#00E1AB]/20 shadow-[0_0_15px_rgba(0,225,171,0.15)]'
-                      : 'bg-[#DC143C] hover:bg-[#B80F2E] text-black shadow-[0_0_15px_rgba(220,20,60,0.3)] hover:shadow-[0_0_20px_rgba(220,20,60,0.55)]'
-                  }`}
+                  className={`w-full md:w-auto px-10 py-5 font-mono font-bold text-sm uppercase tracking-widest hover:scale-105 active:scale-95 transition-all rounded-[4px] flex items-center justify-center gap-3 cursor-pointer ${hasSubmittedSelf
+                    ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/30 text-[#00E1AB] hover:bg-[#00E1AB]/20 shadow-[0_0_15px_rgba(0,225,171,0.15)]'
+                    : 'bg-[#DC143C] hover:bg-[#B80F2E] text-black shadow-[0_0_15px_rgba(220,20,60,0.3)] hover:shadow-[0_0_20px_rgba(220,20,60,0.55)]'
+                    }`}
                 >
                   {isSubmittingDetails ? (
                     <>

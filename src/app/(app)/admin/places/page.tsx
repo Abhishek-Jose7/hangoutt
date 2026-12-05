@@ -9,6 +9,7 @@ import { Loader2, Search, ArrowUpDown, RefreshCw, SlidersHorizontal, MapPin, Sta
 import { getAdminPlacesPaginated, curatePlaceAction, addPlaceAction, updatePlaceAction, deletePlaceAction } from '@/actions/admin';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 
 interface PlaceData {
   id: string;
@@ -300,12 +301,12 @@ export default function AdminPlacesPage() {
       subtitle="View, search, and verify all discovery venues and experiences registered in the Hangout engine."
     >
       <div className="space-y-6 relative z-10 text-sm font-sans text-white pb-20">
-        
+
         {/* Controls Card */}
         <Card className="border border-stone-900/60 rounded-[12px] bg-stone-950/45 shadow-lg backdrop-blur-md">
           <CardContent className="pt-6">
             <div className="flex flex-col md:flex-row md:items-center gap-4 justify-between">
-              
+
               {/* Search input */}
               <div className="relative flex-1 max-w-md">
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-neutral-500" />
@@ -319,7 +320,7 @@ export default function AdminPlacesPage() {
 
               {/* Controls */}
               <div className="flex flex-wrap items-center gap-2">
-                
+
                 {/* Category Selector */}
                 <div className="flex items-center gap-1.5 bg-stone-950 border border-stone-850 px-3 py-1.5 rounded-[8px]">
                   <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-500" />
@@ -451,28 +452,27 @@ export default function AdminPlacesPage() {
                   </thead>
                   <tbody className="divide-y divide-stone-900/45 text-neutral-300 font-sans text-xs">
                     {filteredAndSortedPlaces.map((place) => (
-                      <tr 
-                        key={place.id} 
+                      <tr
+                        key={place.id}
                         className="hover:bg-stone-900/20 transition-colors group"
                       >
                         {/* Name */}
                         <td className="py-3 px-4 font-semibold text-white group-hover:text-[#DC143C] transition-colors max-w-xs">
                           <div className="flex items-center gap-3">
-                            {place.imageUrl ? (
-                              <img 
-                                src={place.imageUrl} 
-                                alt={place.name} 
-                                loading="lazy"
-                                decoding="async"
-                                width={32}
-                                height={32}
-                                className="h-8 w-8 object-cover rounded-[6px] border border-stone-850 bg-stone-900 flex-shrink-0"
-                              />
-                            ) : (
-                              <div className="h-8 w-8 rounded-[6px] border border-dashed border-stone-800 bg-stone-950 flex items-center justify-center text-[8px] font-mono text-neutral-600 flex-shrink-0">
-                                NO IMG
-                              </div>
-                            )}
+                            <img 
+                              src={place.imageUrl || getCategoryImageUrl(place.categories, place.name)} 
+                              alt={place.name} 
+                              loading="lazy"
+                              decoding="async"
+                              width={32}
+                              height={32}
+                              onError={(e) => {
+                                const img = e.currentTarget;
+                                const fallback = getCategoryImageUrl(place.categories, place.name);
+                                if (img.src !== fallback) img.src = fallback;
+                              }}
+                              className="h-8 w-8 object-cover rounded-[6px] border border-stone-850 bg-stone-900 flex-shrink-0"
+                            />
                             <span className="truncate" title={place.name}>{place.name}</span>
                           </div>
                         </td>
@@ -481,12 +481,12 @@ export default function AdminPlacesPage() {
                         <td className="py-3 px-4 font-mono text-[10px] uppercase tracking-wider text-neutral-200">
                           {place.zoneName || 'Mumbai'}
                         </td>
-                        
+
                         {/* Category */}
                         <td className="py-3 px-4 font-mono text-[9px] uppercase tracking-wider text-neutral-450">
                           {place.categories || '-'}
                         </td>
-                        
+
                         {/* Rating */}
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-1">
@@ -495,7 +495,7 @@ export default function AdminPlacesPage() {
                             <span className="text-[10px] text-neutral-500">({place.reviewCount || 0})</span>
                           </div>
                         </td>
-                        
+
                         {/* Mandatory Cost */}
                         <td className="py-3 px-4 font-mono text-neutral-200">
                           <div className="flex items-center">
@@ -514,13 +514,12 @@ export default function AdminPlacesPage() {
 
                         {/* Overall Score */}
                         <td className="py-3 px-4 font-mono">
-                          <span className={`px-2 py-0.5 rounded-[4px] text-[10px] font-bold ${
-                            place.overall >= 0.8 
-                              ? 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/60'
-                              : place.overall >= 0.5
+                          <span className={`px-2 py-0.5 rounded-[4px] text-[10px] font-bold ${place.overall >= 0.8
+                            ? 'bg-emerald-950/40 text-emerald-400 border border-emerald-900/60'
+                            : place.overall >= 0.5
                               ? 'bg-amber-950/40 text-amber-400 border border-amber-900/60'
                               : 'bg-stone-900 text-neutral-400 border border-stone-800'
-                          }`}>
+                            }`}>
                             {Number(place.overall || 0).toFixed(2)}
                           </span>
                         </td>
@@ -541,12 +540,11 @@ export default function AdminPlacesPage() {
                             onClick={() => handleCurate(place.id, { isFeatured: place.isFeatured === 1 ? 0 : 1 })}
                             className="p-1 hover:bg-stone-900/40 rounded-[6px] transition-colors"
                           >
-                            <Star 
-                              className={`h-4 w-4 ${
-                                place.isFeatured === 1 
-                                  ? 'fill-amber-500 text-amber-500' 
-                                  : 'text-stone-600 hover:text-stone-400'
-                              }`} 
+                            <Star
+                              className={`h-4 w-4 ${place.isFeatured === 1
+                                ? 'fill-amber-500 text-amber-500'
+                                : 'text-stone-600 hover:text-stone-400'
+                                }`}
                             />
                           </button>
                         </td>

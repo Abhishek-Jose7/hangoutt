@@ -1,30 +1,35 @@
 import { NextRequest } from 'next/server';
 import { db } from '@/lib/db/client';
-import { places } from '@/lib/db/schema';
+import { places, placeCategories } from '@/lib/db/schema';
 import { eq, and, isNotNull } from 'drizzle-orm';
 import { isHangoutApiConfigured } from '@/lib/cloudflare/hangoutApi';
+import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Secure photo proxy with DB caching.
+ * Secure photo proxy with DB caching. Supports ?id=<placeId> (for stored
+ * Google/curated blobs whose image_url points here) and legacy ?ref=<photoRef>.
  */
 export async function GET(req: NextRequest) {
   try {
-    const ref = req.nextUrl.searchParams.get('ref');
+    const id = req.nextUrl.searchParams.get('id')?.trim() || '';
+    const ref = req.nextUrl.searchParams.get('ref')?.trim() || '';
     const rawMaxWidth = parseInt(req.nextUrl.searchParams.get('maxwidth') || '300', 10);
     const maxWidth = String(Math.min(1600, Math.max(100, Number.isFinite(rawMaxWidth) ? rawMaxWidth : 300)));
 
-    if (!ref || ref.length > 512) {
-      return Response.json({ error: 'Invalid or missing photo reference ("ref")' }, { status: 400 });
+    if ((!id && !ref) || id.length > 128 || ref.length > 512) {
+      return Response.json({ error: 'Invalid or missing photo identifier ("id" or "ref")' }, { status: 400 });
     }
 
-    // 0. Fallback to Cloudflare Worker if configured (handles remote D1 database)
+    const queryParam = id ? `id=${encodeURIComponent(id)}` : `ref=${encodeURIComponent(ref)}`;
+
+    // 0. Proxy through Cloudflare Worker if configured (handles remote D1 image_data blobs)
     if (isHangoutApiConfigured()) {
       const baseUrl = process.env.HANGOUT_API_URL?.trim();
       const normalizedBase = /^https?:\/\//i.test(baseUrl || '') ? baseUrl : `https://${baseUrl}`;
       const cleanBase = normalizedBase?.replace(/\/$/, '');
-      const workerUrl = `${cleanBase}/api/places/photo?ref=${encodeURIComponent(ref)}&maxwidth=${maxWidth}`;
+      const workerUrl = `${cleanBase}/api/places/photo?${queryParam}&maxwidth=${maxWidth}`;
 
       const workerRes = await fetch(workerUrl);
       if (workerRes.ok) {
@@ -40,22 +45,20 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 1. Check if we have this image cached in the DB — use exact match to avoid LIKE complexity errors
+    // 1. Check local DB cache by id or exact expected image_url
     const expectedImageUrl = `/api/places/photo?ref=${encodeURIComponent(ref)}`;
-    
     const cached = await db
       .select({ imageData: places.imageData, imageUrl: places.imageUrl })
       .from(places)
       .where(
         and(
           isNotNull(places.imageData),
-          eq(places.imageUrl, expectedImageUrl)
+          id ? eq(places.id, id) : eq(places.imageUrl, expectedImageUrl)
         )
       )
       .limit(1);
 
     if (cached.length > 0 && cached[0].imageData) {
-      // Serve directly from DB cache
       const imageBuffer = Buffer.from(cached[0].imageData, 'base64');
       return new Response(imageBuffer, {
         status: 200,
@@ -67,14 +70,19 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Legacy Google photo references are no longer resolved. Fresh catalog
-    // rows carry direct sourced image URLs; old cached bytes still work above.
-    const fallbackRedirect = async () => {
-      return Response.redirect(new URL('/images/mumbai_map.webp', req.url), 307);
-    };
-    return fallbackRedirect();
+    // 2. Fallback redirect to category photo when blob is unavailable
+    let fallbackCategory: string | undefined;
+    if (id) {
+      const catRow = await db
+        .select({ category: placeCategories.category })
+        .from(placeCategories)
+        .where(eq(placeCategories.placeId, id))
+        .limit(1);
+      fallbackCategory = catRow[0]?.category;
+    }
+    return Response.redirect(getCategoryImageUrl(fallbackCategory), 307);
   } catch (err: any) {
     console.error('[PHOTO PROXY ERROR]', err);
-    return Response.redirect(new URL('/images/mumbai_map.webp', req.url), 307);
+    return Response.redirect(getCategoryImageUrl(), 307);
   }
 }

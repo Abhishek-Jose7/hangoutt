@@ -23,6 +23,7 @@ import {
   WalletCards,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 
 const MODES: Record<QuickPlanMode, { label: string; hint: string; placeholder: string }> = {
   AREA: { label: 'Neighbourhood', hint: 'Keep every stop in one local pocket.', placeholder: 'Bandra, Fort, Powai…' },
@@ -36,11 +37,10 @@ const VIBES = [
   ['comedy', 'Live comedy'], ['music', 'Live music'], ['nightlife', 'After dark'], ['outdoors', 'Outside'],
 ];
 
-function getSlotImageUrl(slot: any): string | null {
+function getSlotImageUrl(slot: any): string {
   const url = slot.imageUrl;
-  if (!url || typeof url !== 'string') return null;
-  if (url.includes('unsplash.com') || url.includes('placehold.co') || url.includes('mumbai_map.webp') || url.includes('cafe_active.webp')) {
-    return null;
+  if (!url || typeof url !== 'string' || url.includes('placehold.co') || url.includes('mumbai_map.webp') || url.includes('cafe_active.webp')) {
+    return getCategoryImageUrl(slot.category, slot.name || slot.venueName);
   }
   return url;
 }
@@ -121,7 +121,7 @@ export default function QuickPlanPage() {
       setSavedIds(new Set());
       if (result.data.requiredVenueMatched === false) toast.info('Could not match that place exactly. Plans still use its neighbourhood.');
       if (!(result.data.plans || []).length) toast.error('No good-fit plans found. Try a wider area or more budget.');
-      
+
       // Auto collapse form on mobile after generating results to save scroll space
       if ((result.data.plans || []).length > 0) {
         setShowFormOnMobile(false);
@@ -201,9 +201,8 @@ export default function QuickPlanPage() {
                       key={item}
                       type="button"
                       onClick={() => setMode(item)}
-                      className={`rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
-                        mode === item ? 'bg-[#DC143C]/15 text-[#ff6b7e] shadow-sm' : 'text-neutral-500 hover:text-white'
-                      }`}
+                      className={`rounded-lg px-2 py-2 text-[11px] font-semibold transition ${mode === item ? 'bg-[#DC143C]/15 text-[#ff6b7e] shadow-sm' : 'text-neutral-500 hover:text-white'
+                        }`}
                     >
                       {MODES[item].label}
                     </button>
@@ -256,18 +255,16 @@ export default function QuickPlanPage() {
                     <button
                       type="button"
                       onClick={() => setPerPerson(true)}
-                      className={`rounded-lg py-1.5 text-[10px] font-semibold transition ${
-                        perPerson ? 'bg-[#DC143C]/15 text-[#ff6b7e]' : 'text-neutral-500 hover:text-white'
-                      }`}
+                      className={`rounded-lg py-1.5 text-[10px] font-semibold transition ${perPerson ? 'bg-[#DC143C]/15 text-[#ff6b7e]' : 'text-neutral-500 hover:text-white'
+                        }`}
                     >
                       /head
                     </button>
                     <button
                       type="button"
                       onClick={() => setPerPerson(false)}
-                      className={`rounded-lg py-1.5 text-[10px] font-semibold transition ${
-                        !perPerson ? 'bg-[#DC143C]/15 text-[#ff6b7e]' : 'text-neutral-500 hover:text-white'
-                      }`}
+                      className={`rounded-lg py-1.5 text-[10px] font-semibold transition ${!perPerson ? 'bg-[#DC143C]/15 text-[#ff6b7e]' : 'text-neutral-500 hover:text-white'
+                        }`}
                     >
                       Total
                     </button>
@@ -301,11 +298,10 @@ export default function QuickPlanPage() {
                       key={value}
                       type="button"
                       onClick={() => toggleTag(value)}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                        tags.includes(value)
-                          ? 'border-[#DC143C] bg-[#DC143C]/10 text-[#ff6b7e]'
-                          : 'border-white/15 text-neutral-400 hover:border-white/30'
-                      }`}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${tags.includes(value)
+                        ? 'border-[#DC143C] bg-[#DC143C]/10 text-[#ff6b7e]'
+                        : 'border-white/15 text-neutral-400 hover:border-white/30'
+                        }`}
                     >
                       {label}
                     </button>
@@ -456,7 +452,13 @@ export default function QuickPlanPage() {
                                       loading="lazy"
                                       decoding="async"
                                       onError={(e) => {
-                                        (e.target as HTMLImageElement).style.display = 'none';
+                                        const img = e.currentTarget;
+                                        const fallback = getCategoryImageUrl(slot.category, slot.name || slot.venueName);
+                                        if (img.src !== fallback) {
+                                          img.src = fallback;
+                                        } else {
+                                          img.style.display = 'none';
+                                        }
                                       }}
                                       className="h-full w-full object-cover opacity-90 transition duration-300 group-hover:scale-105 group-hover:opacity-100"
                                     />
@@ -530,11 +532,10 @@ export default function QuickPlanPage() {
                         type="button"
                         onClick={() => save(plan)}
                         disabled={savingId === plan.id || savedIds.has(plan.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                          savedIds.has(plan.id)
-                            ? 'bg-[#DC143C]/15 text-[#ff6b7e]'
-                            : 'bg-[#24272d] text-white hover:bg-[#30353d]'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${savedIds.has(plan.id)
+                          ? 'bg-[#DC143C]/15 text-[#ff6b7e]'
+                          : 'bg-[#24272d] text-white hover:bg-[#30353d]'
+                          }`}
                       >
                         {savingId === plan.id ? (
                           <Loader2 size={13} className="animate-spin" />

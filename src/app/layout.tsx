@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Cinzel, Playfair_Display, Space_Grotesk, Instrument_Serif, JetBrains_Mono } from 'next/font/google';
 import { ClerkProvider } from '@clerk/nextjs';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 
 const cinzel = Cinzel({
@@ -51,8 +52,15 @@ export default function RootLayout({
         lang="en"
         className={`${cinzel.variable} ${playfair.variable} ${spaceGrotesk.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
       >
+        <head>
+          <link rel="preconnect" href="https://a.basemaps.cartocdn.com" crossOrigin="anonymous" />
+          <link rel="preconnect" href="https://b.basemaps.cartocdn.com" crossOrigin="anonymous" />
+          <link rel="dns-prefetch" href="https://c.basemaps.cartocdn.com" />
+          <link rel="dns-prefetch" href="https://d.basemaps.cartocdn.com" />
+        </head>
         <body className="min-h-full flex flex-col bg-background text-foreground font-sans overflow-x-clip">
           {children}
+          <Analytics />
         </body>
       </html>
     </ClerkProvider>

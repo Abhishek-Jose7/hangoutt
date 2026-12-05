@@ -15,6 +15,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PlannerSkeleton } from '@/components/shared/BasicSkeleton';
+import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 
 export default function PlannerPage() {
   const params = useParams();
@@ -85,12 +86,8 @@ export default function PlannerPage() {
   const hasOutdoorSlot = (plan: any) =>
     plan.slots?.some((s: any) => ['PARK', 'PROMENADE', 'BEACH', 'OUTDOOR'].includes((s.category || '').toUpperCase()));
 
-  const getFrontendFallbackImage = (category: string) => {
-    const cat = (category ?? '').toUpperCase();
-    if (['CAFE', 'RESTAURANT', 'DESSERT'].includes(cat)) {
-      return '/images/cafe_active.webp';
-    }
-    return '/images/mumbai_map.webp';
+  const getFrontendFallbackImage = (category: string, name?: string) => {
+    return getCategoryImageUrl(category, name);
   };
 
   const getCategoryIcon = (category: string) => {

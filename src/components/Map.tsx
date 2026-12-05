@@ -18,30 +18,30 @@ interface MapProps {
    * @default [72.8777, 19.076] (Mumbai)
    */
   center?: [number, number];
-  
+
   /**
    * Initial zoom level of the map.
    * @default 11
    */
   zoom?: number;
-  
+
   /**
    * Height of the map container.
    * @default '500px'
    */
   height?: string;
-  
+
   /**
    * Width of the map container.
    * @default '100%'
    */
   width?: string;
-  
+
   /**
    * List of dynamic markers to display.
    */
   markers?: MarkerData[];
-  
+
   /**
    * Callback when a marker is clicked.
    */
@@ -74,31 +74,58 @@ export default function Map({
     onMarkerClickRef.current = onMarkerClick;
   }, [onMarkerClick]);
 
-  // Initialize the Map once using OpenFreeMap dark vector tiles (no API key required)
+  // Initialize the Map once using an inline CARTO Dark Matter raster style so
+  // tiles start downloading on the first network hop (zero style/glyph waterfall).
   useEffect(() => {
     const container = mapContainer.current;
     if (!container) return;
 
+    const retina = typeof window !== 'undefined' && window.devicePixelRatio > 1.5 ? '@2x' : '';
+    const inlineDarkStyle: maplibregl.StyleSpecification = {
+      version: 8,
+      sources: {
+        'dark-basemap': {
+          type: 'raster',
+          tiles: [
+            `https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
+            `https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
+            `https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
+            `https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        },
+      },
+      layers: [
+        {
+          id: 'background',
+          type: 'background',
+          paint: { 'background-color': '#0D0A08' },
+        },
+        {
+          id: 'dark-basemap-layer',
+          type: 'raster',
+          source: 'dark-basemap',
+          paint: {
+            'raster-fade-duration': 0,
+            'raster-contrast': 0.12,
+            'raster-brightness-max': 0.92,
+          },
+        },
+      ],
+    };
+
     const map = new maplibregl.Map({
       container,
       cooperativeGestures: true,
-      style: 'https://tiles.openfreemap.org/styles/dark',
+      style: inlineDarkStyle,
       center: initialCenterRef.current,
       zoom: initialZoomRef.current,
+      minZoom: 9,
+      maxZoom: 18,
+      fadeDuration: 0,
       attributionControl: { compact: true },
-    });
-
-    map.on('style.load', () => {
-      try {
-        if (map.getLayer('background')) {
-          map.setPaintProperty('background', 'background-color', '#0D0A08');
-        }
-        if (map.getLayer('water')) {
-          map.setPaintProperty('water', 'fill-color', '#151314');
-        }
-      } catch {
-        // Keep upstream OpenFreeMap dark palette if layer IDs change.
-      }
     });
 
     const resizeObserver = new ResizeObserver(() => {

@@ -1,7 +1,6 @@
 import 'server-only';
 import type { VenueCategory } from '../types/planner.types';
-
-const DEFAULT_FALLBACK = '/images/mumbai_map.webp';
+import { getCategoryImageUrl } from '../utils/categoryImages';
 
 /**
  * Maps photo/search calls are intentionally disabled.
@@ -9,17 +8,16 @@ const DEFAULT_FALLBACK = '/images/mumbai_map.webp';
  * Keep these compatibility functions so old callers fail closed without API
  * spend or opaque photo-reference tokens.
  */
-export function getCategoryFallback(_category?: string): string {
-  void _category;
-  return DEFAULT_FALLBACK;
+export function getCategoryFallback(category?: string): string {
+  return getCategoryImageUrl(category);
 }
 
 export async function getVenueImageUrl(
-  _venueName: string,
+  venueName: string,
   _city: string,
   category?: string,
 ): Promise<string> {
-  return getCategoryFallback(category);
+  return getCategoryImageUrl(category, venueName);
 }
 
 export async function searchNearbyVenues(

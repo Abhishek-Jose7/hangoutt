@@ -1,3 +1,5 @@
+import { getCategoryImageUrl } from '../src/lib/utils/categoryImages';
+
 type Env = {
   DB: D1Database;
   HANGOUT_API_SECRET: string;
@@ -3494,17 +3496,23 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 async function handlePlacePhotoWorker(request: Request, env: Env) {
   try {
     const url = new URL(request.url);
-    const ref = url.searchParams.get('ref');
-    if (!ref) {
-      return json({ error: 'Missing photo reference ("ref")' }, { status: 400, headers: corsHeaders(env) });
+    const id = url.searchParams.get('id')?.trim() || '';
+    const ref = url.searchParams.get('ref')?.trim() || '';
+    if ((!id && !ref) || id.length > 128 || ref.length > 512) {
+      return json({ error: 'Missing or invalid photo identifier ("id" or "ref")' }, { status: 400, headers: corsHeaders(env) });
     }
 
-    // 1. Check D1 cache — match by exact image_url to avoid LIKE pattern complexity errors
-    const expectedImageUrl = `/api/places/photo?ref=${encodeURIComponent(ref)}`;
-    const cached = await env.DB.prepare(
-      `SELECT image_data FROM places 
-       WHERE image_data IS NOT NULL AND image_url = ? LIMIT 1`
-    ).bind(expectedImageUrl).first<{ image_data: string }>();
+    // 1. Check D1 cache by exact place id or legacy image_url
+    const expectedImageUrl = ref ? `/api/places/photo?ref=${encodeURIComponent(ref)}` : '';
+    const cached = id
+      ? await env.DB.prepare(
+          `SELECT image_data FROM places
+           WHERE image_data IS NOT NULL AND id = ? LIMIT 1`
+        ).bind(id).first<{ image_data: string }>()
+      : await env.DB.prepare(
+          `SELECT image_data FROM places
+           WHERE image_data IS NOT NULL AND image_url = ? LIMIT 1`
+        ).bind(expectedImageUrl).first<{ image_data: string }>();
 
     if (cached && cached.image_data) {
       const imageBuffer = base64ToArrayBuffer(cached.image_data);
@@ -3521,25 +3529,20 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
 
     const fallbackRedirect = async () => {
       try {
-        const placeRecord = await env.DB.prepare(
-          `SELECT pc.category 
-           FROM places p 
-           JOIN place_categories pc ON p.id = pc.place_id 
-           WHERE p.image_url = ? LIMIT 1`
-        ).bind(expectedImageUrl).first<{ category: string }>();
-        const category = placeRecord ? placeRecord.category : undefined;
-        const CATEGORY_FALLBACK_IMAGES: Record<string, string> = {
-          'CAFE': 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=600&auto=format&fit=crop',
-          'RESTAURANT': 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600&auto=format&fit=crop',
-          'DESSERT': 'https://images.unsplash.com/photo-1488477181946-6428a0291777?w=600&auto=format&fit=crop',
-          'PARK': 'https://images.unsplash.com/photo-1519331379826-f10be5486c6f?w=600&auto=format&fit=crop',
-          'ARCADE': 'https://images.unsplash.com/photo-1511512578047-dfb367046420?w=600&auto=format&fit=crop',
-          'BOWLING': 'https://images.unsplash.com/photo-1538510166367-5477e2a521e7?w=600&auto=format&fit=crop',
-          'ESCAPE_ROOM': 'https://images.unsplash.com/photo-1519074069444-1ba4e6664104?w=600&auto=format&fit=crop',
-          'POTTERY': 'https://images.unsplash.com/photo-1565192647048-f997ded87ab5?w=600&auto=format&fit=crop',
-          'LIVE_MUSIC': 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600&auto=format&fit=crop',
-        };
-        const fallbackUrl = (category && CATEGORY_FALLBACK_IMAGES[category.toUpperCase()]) || 'https://images.unsplash.com/photo-1528605248644-14dd04022da1?w=600&auto=format&fit=crop';
+        const placeRecord = id
+          ? await env.DB.prepare(
+              `SELECT pc.category
+               FROM places p
+               JOIN place_categories pc ON p.id = pc.place_id
+               WHERE p.id = ? LIMIT 1`
+            ).bind(id).first<{ category: string }>()
+          : await env.DB.prepare(
+              `SELECT pc.category
+               FROM places p
+               JOIN place_categories pc ON p.id = pc.place_id
+               WHERE p.image_url = ? LIMIT 1`
+            ).bind(expectedImageUrl).first<{ category: string }>();
+        const fallbackUrl = getCategoryImageUrl(placeRecord?.category, id || ref);
         return new Response(null, {
           status: 307,
           headers: {
@@ -3551,7 +3554,7 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
         return new Response(null, {
           status: 307,
           headers: {
-            'Location': 'https://images.unsplash.com/photo-1528605248644-14dd04022da1?w=600&auto=format&fit=crop',
+            'Location': getCategoryImageUrl(),
             ...corsHeaders(env)
           }
         });
