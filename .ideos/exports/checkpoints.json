@@ -624,6 +624,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-04T18:53:13.651Z"
+    },
+    {
+      "id": "9d27ceff-528f-4949-9ed2-d2a9d8eb45e7",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "shot",
+      "progress": 0,
+      "files_touched": "[\".env.example\",\".gitignore\",\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"drizzle/migrations/0034_open_mmr_hangouts.sql\",\"drizzle/migrations/0035_mmr_landmark_categories.sql\",\"drizzle/migrations/meta/_journal.json\",\"local.db\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-05T17:57:35.069Z"
     }
   ]
 }

@@ -12,10 +12,11 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const ref = req.nextUrl.searchParams.get('ref');
-    const maxWidth = req.nextUrl.searchParams.get('maxwidth') || '300';
+    const rawMaxWidth = parseInt(req.nextUrl.searchParams.get('maxwidth') || '300', 10);
+    const maxWidth = String(Math.min(1600, Math.max(100, Number.isFinite(rawMaxWidth) ? rawMaxWidth : 300)));
 
-    if (!ref) {
-      return Response.json({ error: 'Missing photo reference ("ref")' }, { status: 400 });
+    if (!ref || ref.length > 512) {
+      return Response.json({ error: 'Invalid or missing photo reference ("ref")' }, { status: 400 });
     }
 
     // 0. Fallback to Cloudflare Worker if configured (handles remote D1 database)

@@ -67,3 +67,10 @@ cleanup_keys.sql
 /scraper/
 __pycache__/
 *.py[cod]
+
+# Private venue seed/import SQL dumps (applied directly to D1; keep catalog out of git)
+drizzle/migrations/0034_open_mmr_hangouts.sql
+drizzle/migrations/0035_mmr_landmark_categories.sql
+drizzle/migrations/*open_mmr*.sql
+drizzle/migrations/*landmark_categories*.sql
+drizzle/migrations/*seed*.sql

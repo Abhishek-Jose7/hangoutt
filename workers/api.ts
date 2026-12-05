@@ -1327,7 +1327,7 @@ async function getPlans(request: Request, env: Env, groupId: string) {
     return json({ success: true, data: [] }, { headers: corsHeaders(env) });
   }
 
-  const planIds = groupPlans.map(p => p.id);
+  const planIds = groupPlans.map(p => p.id).slice(0, 90);
 
   // Fetch slots
   const slotsRes = await env.DB.prepare(
@@ -2771,32 +2771,40 @@ async function getAdminPlacesWorker(request: Request, env: Env) {
 async function handleAddPlace(request: Request, env: Env) {
   const body = await readJson<any>(request);
   const placeId = body.id || uuid();
-  const name = body.name || 'Unknown Place';
-  const address = body.address || '';
-  const lat = Number(body.lat || 0);
-  const lng = Number(body.lng || 0);
-  const rating = Number(body.rating || 0);
-  const reviewCount = Number(body.reviewCount || 0);
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'Unknown Place';
+  const address = typeof body.address === 'string' ? body.address : '';
+  const lat = Number(body.lat);
+  const lng = Number(body.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isWithinMumbaiRegion(lat, lng)) {
+    return json({ success: false, error: { code: 'VALIDATION', message: 'Valid lat/lng within Mumbai region required.' } }, { status: 400, headers: corsHeaders(env) });
+  }
+  const finiteOr = (val: unknown, fallback: number | null) => {
+    if (val === null || val === undefined || val === '') return fallback;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : fallback;
+  };
+  const rating = finiteOr(body.rating, null);
+  const reviewCount = Math.max(0, Math.round(finiteOr(body.reviewCount, 0) ?? 0));
   const isFeaturedVal = body.isFeatured === true || body.isFeatured === 1 ? 1 : 0;
   const isHiddenVal = body.isHidden === true || body.isHidden === 1 ? 1 : 0;
-  const boostFactorVal = typeof body.boostFactor === 'number' ? body.boostFactor : 1.0;
+  const boostFactorVal = finiteOr(body.boostFactor, 1.0) ?? 1.0;
   const now = new Date().toISOString();
 
-  const mandatoryCost = Number(body.mandatoryCost || 0);
-  const optionalCostMin = Number(body.optionalCostMin || 0);
-  const optionalCostMax = Number(body.optionalCostMax || 0);
+  const mandatoryCost = finiteOr(body.mandatoryCost, 0) ?? 0;
+  const optionalCostMin = finiteOr(body.optionalCostMin, 0) ?? 0;
+  const optionalCostMax = finiteOr(body.optionalCostMax, 0) ?? 0;
 
-  const popularity = Number(body.popularity || 0);
-  const budgetFriendliness = Number(body.budgetFriendliness || 0);
-  const conversation = Number(body.conversation || 0);
-  const groupSuitability = Number(body.groupSuitability || 0);
-  const dateSuitability = Number(body.dateSuitability || 0);
-  const friendsSuitability = Number(body.friendsSuitability || 0);
-  const familySuitability = Number(body.familySuitability || 0);
-  const weatherSuitability = Number(body.weatherSuitability || 0);
-  const uniqueness = Number(body.uniqueness || 0);
-  const experienceScore = Number(body.experienceScore || 0);
-  const overall = Number(body.overall || 0);
+  const popularity = finiteOr(body.popularity, 0) ?? 0;
+  const budgetFriendliness = finiteOr(body.budgetFriendliness, 0) ?? 0;
+  const conversation = finiteOr(body.conversation, 0) ?? 0;
+  const groupSuitability = finiteOr(body.groupSuitability, 0) ?? 0;
+  const dateSuitability = finiteOr(body.dateSuitability, 0) ?? 0;
+  const friendsSuitability = finiteOr(body.friendsSuitability, 0) ?? 0;
+  const familySuitability = finiteOr(body.familySuitability, 0) ?? 0;
+  const weatherSuitability = finiteOr(body.weatherSuitability, 0) ?? 0;
+  const uniqueness = finiteOr(body.uniqueness, 0) ?? 0;
+  const experienceScore = finiteOr(body.experienceScore, 0) ?? 0;
+  const overall = finiteOr(body.overall, 0) ?? 0;
 
   const statements = [
     env.DB.prepare(
@@ -2846,31 +2854,60 @@ async function handleUpdatePlace(request: Request, env: Env, placeId: string) {
     return json({ success: false, error: { message: 'Place not found' } }, { status: 404, headers: corsHeaders(env) });
   }
 
+  const optNum = (v: unknown) => {
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new Error('INVALID_NUMBER');
+    return n;
+  };
+  let lat: number | undefined;
+  let lng: number | undefined;
+  let rating: number | null | undefined;
+  let reviewCount: number | undefined;
+  let boostFactorVal: number | undefined;
+  let mandatoryCost: number | undefined;
+  let optionalCostMin: number | undefined;
+  let optionalCostMax: number | undefined;
+  let popularity: number | undefined;
+  let budgetFriendliness: number | undefined;
+  let conversation: number | undefined;
+  let groupSuitability: number | undefined;
+  let dateSuitability: number | undefined;
+  let friendsSuitability: number | undefined;
+  let familySuitability: number | undefined;
+  let weatherSuitability: number | undefined;
+  let uniqueness: number | undefined;
+  let experienceScore: number | undefined;
+  let overall: number | undefined;
+  try {
+    lat = optNum(body.lat);
+    lng = optNum(body.lng);
+    if (lat !== undefined && (lat < 18.8 || lat > 19.5)) throw new Error('INVALID_NUMBER');
+    if (lng !== undefined && (lng < 72.6 || lng > 73.3)) throw new Error('INVALID_NUMBER');
+    rating = body.rating === null ? null : optNum(body.rating);
+    reviewCount = optNum(body.reviewCount);
+    boostFactorVal = optNum(body.boostFactor);
+    mandatoryCost = optNum(body.mandatoryCost);
+    optionalCostMin = optNum(body.optionalCostMin);
+    optionalCostMax = optNum(body.optionalCostMax);
+    popularity = optNum(body.popularity);
+    budgetFriendliness = optNum(body.budgetFriendliness);
+    conversation = optNum(body.conversation);
+    groupSuitability = optNum(body.groupSuitability);
+    dateSuitability = optNum(body.dateSuitability);
+    friendsSuitability = optNum(body.friendsSuitability);
+    familySuitability = optNum(body.familySuitability);
+    weatherSuitability = optNum(body.weatherSuitability);
+    uniqueness = optNum(body.uniqueness);
+    experienceScore = optNum(body.experienceScore);
+    overall = optNum(body.overall);
+  } catch {
+    return json({ success: false, error: { code: 'VALIDATION', message: 'Invalid numeric field value.' } }, { status: 400, headers: corsHeaders(env) });
+  }
   const name = body.name;
   const address = body.address;
-  const lat = body.lat !== undefined ? Number(body.lat) : undefined;
-  const lng = body.lng !== undefined ? Number(body.lng) : undefined;
-  const rating = body.rating !== undefined ? Number(body.rating) : undefined;
-  const reviewCount = body.reviewCount !== undefined ? Number(body.reviewCount) : undefined;
   const isFeaturedVal = body.isFeatured !== undefined ? (body.isFeatured === true || body.isFeatured === 1 ? 1 : 0) : undefined;
   const isHiddenVal = body.isHidden !== undefined ? (body.isHidden === true || body.isHidden === 1 ? 1 : 0) : undefined;
-  const boostFactorVal = body.boostFactor !== undefined ? Number(body.boostFactor) : undefined;
-
-  const mandatoryCost = body.mandatoryCost !== undefined ? Number(body.mandatoryCost) : undefined;
-  const optionalCostMin = body.optionalCostMin !== undefined ? Number(body.optionalCostMin) : undefined;
-  const optionalCostMax = body.optionalCostMax !== undefined ? Number(body.optionalCostMax) : undefined;
-
-  const popularity = body.popularity !== undefined ? Number(body.popularity) : undefined;
-  const budgetFriendliness = body.budgetFriendliness !== undefined ? Number(body.budgetFriendliness) : undefined;
-  const conversation = body.conversation !== undefined ? Number(body.conversation) : undefined;
-  const groupSuitability = body.groupSuitability !== undefined ? Number(body.groupSuitability) : undefined;
-  const dateSuitability = body.dateSuitability !== undefined ? Number(body.dateSuitability) : undefined;
-  const friendsSuitability = body.friendsSuitability !== undefined ? Number(body.friendsSuitability) : undefined;
-  const familySuitability = body.familySuitability !== undefined ? Number(body.familySuitability) : undefined;
-  const weatherSuitability = body.weatherSuitability !== undefined ? Number(body.weatherSuitability) : undefined;
-  const uniqueness = body.uniqueness !== undefined ? Number(body.uniqueness) : undefined;
-  const experienceScore = body.experienceScore !== undefined ? Number(body.experienceScore) : undefined;
-  const overall = body.overall !== undefined ? Number(body.overall) : undefined;
 
   const statements = [];
 
@@ -3544,10 +3581,11 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
 
 async function handlePlacesByZone(request: Request, env: Env) {
   const { lat, lng, radiusKm } = await readJson<{ lat: number; lng: number; radiusKm?: number }>(request);
-  if (typeof lat !== 'number' || typeof lng !== 'number') {
-    return json({ success: false, error: { code: 'VALIDATION', message: 'lat + lng required' } }, { status: 400, headers: corsHeaders(env) });
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng) || !isWithinMumbaiRegion(lat, lng)) {
+    return json({ success: false, error: { code: 'VALIDATION', message: 'Valid lat/lng within Mumbai region required' } }, { status: 400, headers: corsHeaders(env) });
   }
-  const r = typeof radiusKm === 'number' ? radiusKm : 6.0;
+  const rawR = typeof radiusKm === 'number' && Number.isFinite(radiusKm) ? radiusKm : 6.0;
+  const r = Math.min(35, Math.max(0.5, rawR));
   const cacheKey = `${lat.toFixed(4)}:${lng.toFixed(4)}:${r.toFixed(2)}`;
   const cached = zonePlacesMemoryCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -3986,7 +4024,8 @@ async function handleRollupBumpBatch(request: Request, env: Env) {
 
 async function handleUsageSummary(request: Request, env: Env) {
   const url = new URL(request.url);
-  const days = Math.max(1, Math.min(90, parseInt(url.searchParams.get('days') || '7', 10)));
+  const parsedDays = parseInt(url.searchParams.get('days') || '7', 10);
+  const days = Math.max(1, Math.min(90, Number.isFinite(parsedDays) ? parsedDays : 7));
   const now = Date.now();
   const fromIso = new Date(now - days * 86400 * 1000).toISOString();
   const dayCutoff = fromIso.slice(0, 10);

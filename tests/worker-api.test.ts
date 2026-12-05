@@ -291,6 +291,41 @@ test('worker enforces auth, membership, presence readiness, authoritative closeV
     await worker.scheduled({ cron: '0 */6 * * *' }, env, {});
     const expiredLeft = mem.prepare(`SELECT * FROM inflight_requests WHERE key = 'expired'`).get();
     assert.equal(expiredLeft, undefined);
+
+    // 10. Anti-scraping auth + bounds + SQL injection safety
+    const unauthZones = await callWorker(env, '/internal/places/by-zone', {
+      method: 'POST',
+      body: { lat: 19.0596, lng: 72.8295, radiusKm: 5 },
+      secret: null,
+    });
+    assert.equal(unauthZones.status, 401);
+
+    const unauthAdmin = await callWorker(env, '/api/admin/places', {
+      method: 'GET',
+      secret: 'wrong-secret',
+    });
+    assert.equal(unauthAdmin.status, 401);
+
+    const badCoords = await callWorker(env, '/internal/places/by-zone', {
+      method: 'POST',
+      body: { lat: Number.NaN, lng: 72.8295, radiusKm: 9999 },
+    });
+    assert.equal(badCoords.status, 400);
+
+    const sqliGroup = await callWorker(env, '/groups', {
+      method: 'POST',
+      body: {
+        user: { clerkId: 'clerk_admin', email: 'admin@test.com', name: 'Admin', imageUrl: null },
+        group: { name: "Test'; DROP TABLE places; --", groupType: 'FRIENDS' },
+      },
+    });
+    assert.equal(sqliGroup.status, 200);
+    const placesStillIntact = mem.prepare(`SELECT COUNT(*) AS cnt FROM places`).get() as { cnt: number };
+    assert.equal(placesStillIntact.cnt, 1, 'SQL injection payload must remain literal string without touching places');
+
+    const sqliAdminSearch = await callWorker(env, "/api/admin/places?q=' OR 1=1 --", { method: 'GET' });
+    assert.equal(sqliAdminSearch.status, 200);
+    assert.equal(sqliAdminSearch.json.data.length, 0);
   } finally {
     mem.close();
   }

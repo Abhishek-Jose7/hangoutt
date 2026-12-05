@@ -1,5 +1,7 @@
 'use server';
 
+import { headers } from 'next/headers';
+import { z } from 'zod';
 import { apiResponse } from '@/lib/utils/apiResponse';
 import { ValidationError } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
@@ -7,8 +9,39 @@ import { isHangoutApiConfigured, hangoutApi, getCurrentApiUser } from '@/lib/clo
 import { ActionResponse } from '@/lib/types/api.types';
 import type { QuickPlanInput } from '@/lib/services/quickPlan.service';
 
-export async function generateQuickPlanAction(input: QuickPlanInput): ActionResponse<any> {
+const quickPlanInputSchema = z.object({
+  mode: z.enum(['AREA', 'PIN', 'VENUE']),
+  location: z.string().trim().min(1).max(120),
+  headcount: z.number().int().min(1).max(20),
+  budget: z.number().finite().min(50).max(100000),
+  perPerson: z.boolean(),
+  tags: z.array(z.string().trim().max(32)).max(10).default([]),
+  outingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  outingTime: z.string().trim().max(16).optional(),
+  seed: z.number().finite().optional(),
+});
+
+async function getRequestIp() {
   try {
+    const h = await headers();
+    return h.get('cf-connecting-ip')
+      || h.get('x-real-ip')
+      || (h.get('x-forwarded-for') ?? '').split(',')[0].trim()
+      || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function generateQuickPlanAction(rawInput: QuickPlanInput): ActionResponse<any> {
+  try {
+    const parsed = quickPlanInputSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new ValidationError('Invalid quick plan request.', parsed.error.flatten());
+    }
+    const input = parsed.data;
+    const ip = await getRequestIp();
+
     const { quickPlanService } = await import('@/lib/services/quickPlan.service');
     const { checkRateLimit, rateLimitMessage } = await import('@/lib/services/rateLimit');
 
@@ -25,10 +58,11 @@ export async function generateQuickPlanAction(input: QuickPlanInput): ActionResp
       email = (user as any).email;
     }
 
-    // Same generation limit as the group planner; admin emails bypass.
+    // Same generation limit as the group planner (per-user + per-IP); admin emails bypass.
     const rl = await checkRateLimit({
       operation: 'PLAN_GENERATE',
       userId,
+      ip,
       userEmail: email,
     });
     if (!rl.allowed && rl.hit) {
