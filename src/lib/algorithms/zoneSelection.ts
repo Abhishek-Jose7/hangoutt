@@ -134,6 +134,7 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
   minsPerKm: number;
   interchangePenalty: number;
   extraFare: number;
+  transfers: number;
 } {
   const ca = getMumbaiCorridor(a);
   const cb = getMumbaiCorridor(b);
@@ -145,6 +146,8 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
   const isCentralDualHub = (p: LatLng) => p.lat >= 18.995 && p.lat <= 19.035 && p.lng >= 72.835 && p.lng <= 72.862;
   // Harbour <-> Western junctions (Bandra, BKC, Khar, Santacruz, Dadar, Matunga, Wadala)
   const isWesternHarbourLinkPoint = (p: LatLng) => p.lat >= 19.005 && p.lat <= 19.105 && p.lng >= 72.82 && p.lng <= 72.885;
+  // Thane hub for Trans-Harbour direct origin
+  const isThaneHub = (p: LatLng) => Math.abs(p.lat - 19.198) < 0.03 && Math.abs(p.lng - 72.971) < 0.03;
   // Sanjay Gandhi National Park barrier (Western suburbs north of ~19.14 vs Eastern Central North / Airoli)
   const isWestNorthSGNP = (p: LatLng) => p.lat >= 19.14 && p.lng < 72.885;
   const isEastAcrossSGNP = (p: LatLng) => p.lat >= 19.115 && p.lng >= 72.92;
@@ -162,8 +165,8 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
   ) {
     const isEastSuburbanOuter = ca !== cb && pair.has('CENTRAL_NORTH') && Math.max(a.lng, b.lng) > 73.04;
     return isEastSuburbanOuter
-      ? { corridorFactor: 1.24, minsPerKm: 1.5, interchangePenalty: 4, extraFare: 5 }
-      : { corridorFactor: 1.16, minsPerKm: 1.32, interchangePenalty: 0, extraFare: 0 };
+      ? { corridorFactor: 1.24, minsPerKm: 1.5, interchangePenalty: 4, extraFare: 5, transfers: 0 }
+      : { corridorFactor: 1.16, minsPerKm: 1.32, interchangePenalty: 0, extraFare: 0, transfers: 0 };
   }
 
   // SGNP Forest Barrier: no rail through Sanjay Gandhi National Park (e.g. Borivali <-> Bhandup/Mulund/Thane/Airoli)
@@ -171,7 +174,7 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
     (isWestNorthSGNP(a) && isEastAcrossSGNP(b)) ||
     (isWestNorthSGNP(b) && isEastAcrossSGNP(a))
   ) {
-    return { corridorFactor: 1.88, minsPerKm: 1.75, interchangePenalty: 16, extraFare: 10 };
+    return { corridorFactor: 1.88, minsPerKm: 1.75, interchangePenalty: 16, extraFare: 10, transfers: 2 };
   }
 
   // Western Suburbs <-> Central Core via Andheri-Ghatkopar Metro Line 1 or Dadar-Kurla/Sion
@@ -180,12 +183,12 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
     pair.has('CENTRAL_CORE')
   ) {
     const viaMetro1 = pair.has('WESTERN_CORE') ? 5 : 8;
-    return { corridorFactor: 1.24, minsPerKm: 1.48, interchangePenalty: viaMetro1, extraFare: 10 };
+    return { corridorFactor: 1.24, minsPerKm: 1.48, interchangePenalty: viaMetro1, extraFare: 10, transfers: 1 };
   }
 
   // Harbour / Navi Mumbai <-> Central Core (Ghatkopar/Powai/Vikhroli via Kurla or Trans-Harbour)
   if (pair.has('CENTRAL_CORE') && pair.has('HARBOUR_NAVI')) {
-    return { corridorFactor: 1.20, minsPerKm: 1.42, interchangePenalty: 6, extraFare: 5 };
+    return { corridorFactor: 1.20, minsPerKm: 1.42, interchangePenalty: 6, extraFare: 5, transfers: 1 };
   }
 
   // Harbour / Navi Mumbai <-> Bandra / Dadar / BKC / Santacruz via Wadala-Bandra branch or Kurla
@@ -194,32 +197,40 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
     pair.has('WESTERN_CORE') &&
     (isWesternHarbourLinkPoint(a) || isWesternHarbourLinkPoint(b))
   ) {
-    return { corridorFactor: 1.24, minsPerKm: 1.46, interchangePenalty: 7, extraFare: 5 };
+    return { corridorFactor: 1.24, minsPerKm: 1.46, interchangePenalty: 7, extraFare: 5, transfers: 1 };
   }
 
-  // Harbour / South across creek to Navi Mumbai (via Wadala/Vashi Bridge)
+  // Harbour / South across creek to Navi Mumbai (via CSMT/Wadala + Vashi Bridge)
   if (pair.has('SOUTH') && pair.has('HARBOUR_NAVI')) {
-    return { corridorFactor: 1.34, minsPerKm: 1.5, interchangePenalty: 6, extraFare: 5 };
+    return { corridorFactor: 1.36, minsPerKm: 1.52, interchangePenalty: 7, extraFare: 5, transfers: 1 };
   }
 
   // Trans-Harbour Line connects Thane directly with Navi Mumbai (Airoli -> Panvel)
   if (pair.has('CENTRAL_NORTH') && pair.has('HARBOUR_NAVI')) {
+    const directTransHarbour = isThaneHub(a) || isThaneHub(b);
     const eastDombivli = Math.max(a.lng, b.lng) > 73.04 && Math.max(a.lat, b.lat) > 19.19;
-    return eastDombivli
-      ? { corridorFactor: 1.26, minsPerKm: 1.65, interchangePenalty: 10, extraFare: 5 }
-      : { corridorFactor: 1.2, minsPerKm: 1.45, interchangePenalty: 4, extraFare: 0 };
+    if (eastDombivli) {
+      return { corridorFactor: 1.32, minsPerKm: 1.72, interchangePenalty: 14, extraFare: 10, transfers: 1 };
+    }
+    return {
+      corridorFactor: 1.22,
+      minsPerKm: 1.48,
+      interchangePenalty: directTransHarbour ? 2 : 8,
+      extraFare: directTransHarbour ? 0 : 5,
+      transfers: directTransHarbour ? 0 : 1,
+    };
   }
 
   // Single junction transfer (Western Core <-> Central North e.g. Bandra <-> Thane/Mulund)
   if (pair.has('WESTERN_CORE') && pair.has('CENTRAL_NORTH')) {
-    return { corridorFactor: 1.26, minsPerKm: 1.55, interchangePenalty: 9, extraFare: 5 };
+    return { corridorFactor: 1.26, minsPerKm: 1.55, interchangePenalty: 9, extraFare: 5, transfers: 1 };
   }
 
   // Multi-line cross-corridor transfer across creek + trunk (e.g. Virar <-> Seawoods)
   if (pair.has('WESTERN_NORTH') && pair.has('HARBOUR_NAVI')) {
-    return { corridorFactor: 1.34, minsPerKm: 1.92, interchangePenalty: 22, extraFare: 10 };
+    return { corridorFactor: 1.34, minsPerKm: 1.92, interchangePenalty: 22, extraFare: 10, transfers: 2 };
   }
-  return { corridorFactor: 1.3, minsPerKm: 1.8, interchangePenalty: 16, extraFare: 10 };
+  return { corridorFactor: 1.3, minsPerKm: 1.8, interchangePenalty: 16, extraFare: 10, transfers: 2 };
 }
 
 export function estimateMumbaiCorridorTravel(from: LatLng, to: LatLng, outingTime?: string | null) {
@@ -244,7 +255,7 @@ export function estimateMumbaiCorridorTravel(from: LatLng, to: LatLng, outingTim
   }
 
   const dist = getHaversineDistance(from, to);
-  const { corridorFactor, minsPerKm, interchangePenalty, extraFare } = getCorridorRouteParams(from, to);
+  const { corridorFactor, minsPerKm, interchangePenalty, extraFare, transfers } = getCorridorRouteParams(from, to);
   const corridorDist = dist * corridorFactor;
 
   let walkingTime = 0;
@@ -282,9 +293,12 @@ export function estimateMumbaiCorridorTravel(from: LatLng, to: LatLng, outingTim
     trainCost,
     totalTime,
     totalCost,
+    transfers: dist < 5.5 ? 0 : transfers,
     distanceKm: Math.round(corridorDist * 100) / 100,
   };
 }
+
+const NO_RAIL_FEEDER_ZONES = new Set(['Powai', 'Juhu', 'Versova', 'BKC', 'Bhiwandi']);
 
 export function selectCandidateZones(memberLocations: LatLng[], outingTime?: string | null): CandidateZone[] {
   if (memberLocations.length === 0) {
@@ -293,19 +307,62 @@ export function selectCandidateZones(memberLocations: LatLng[], outingTime?: str
 
   const candidatePool = MUMBAI_ZONES;
 
-  // Score each zone using corridor-calibrated Mumbai travel times + travel-time fairness (disparity penalty).
-  const scoredZones = candidatePool.map((zone) => {
-    const times = memberLocations.map((member) => estimateMumbaiCorridorTravel(member, zone, outingTime).totalTime);
+  // Detect shared rail trunk so aligned groups don't get detoured into opposite-direction corridors
+  // (e.g. Kalyan + Dadar share Central trunk -> never route out to Kharghar / Vashi / Airoli).
+  const memberCorridors = memberLocations.map((m) => getMumbaiCorridor(m));
+  const allOnWestern = memberCorridors.every((c) => c === 'WESTERN_CORE' || c === 'WESTERN_NORTH' || c === 'SOUTH');
+  const allOnCentral = memberLocations.every((m) => {
+    const c = getMumbaiCorridor(m);
+    const isDualCentral = m.lat >= 18.995 && m.lat <= 19.035 && m.lng >= 72.835 && m.lng <= 72.862;
+    return c === 'CENTRAL_CORE' || c === 'CENTRAL_NORTH' || c === 'SOUTH' || isDualCentral;
+  });
+  const allOnHarbour = memberCorridors.every((c) => c === 'HARBOUR_NAVI');
+
+  const rawMetrics = candidatePool.map((zone) => {
+    const breakdowns = memberLocations.map((member) => estimateMumbaiCorridorTravel(member, zone, outingTime));
+    const times = breakdowns.map((b) => b.totalTime);
+    const transfersSum = breakdowns.reduce((sum, b) => sum + b.transfers, 0);
     const avgTime = times.reduce((sum, t) => sum + t, 0) / times.length;
     const maxTime = Math.max(...times);
     const minTime = Math.min(...times);
     const variance = times.reduce((sum, t) => sum + Math.pow(t - avgTime, 2), 0) / times.length;
     const stdDevTime = Math.sqrt(variance);
     const spread = maxTime - minTime;
+    return { zone, avgTime, maxTime, stdDevTime, spread, transfersSum };
+  });
 
-    // Penalize unbalanced endpoints heavily when spread > 25m
-    const imbalancePenalty = memberLocations.length > 1 && spread > 25 ? (spread - 25) * 0.45 : 0;
-    const penaltyScore = avgTime * 0.45 + maxTime * 0.35 + stdDevTime * 0.85 + imbalancePenalty;
+  const bestAvgTime = Math.min(...rawMetrics.map((r) => r.avgTime));
+
+  // Score each zone balancing commute time, spread fairness, detour from shortest path, and direct-train priority.
+  const scoredZones = rawMetrics.map(({ zone, avgTime, maxTime, stdDevTime, spread, transfersSum }) => {
+    const zCorridor = getMumbaiCorridor(zone);
+
+    // Penalize unbalanced endpoints when spread > 22m (prevents Churchgate+Panvel landing in Seawoods/Belapur)
+    const imbalancePenalty = memberLocations.length > 1 && spread > 22 ? (spread - 22) * 0.65 : 0;
+
+    // Penalize zones requiring transfers or off-rail feeders (direct-train priority / min hassle)
+    const feederHassle = NO_RAIL_FEEDER_ZONES.has(zone.name) ? 7 : 0;
+    const transferHassle = transfersSum * 8 + feederHassle;
+
+    // Penalize opposite-direction detours far slower than the corridor's natural median commute
+    const detourPenalty = memberLocations.length > 1 ? Math.max(0, avgTime - bestAvgTime - 6) * 0.9 : 0;
+
+    // Strong off-trunk guard when every member already sits on a shared line
+    let offTrunkPenalty = 0;
+    if (memberLocations.length > 1) {
+      if (allOnCentral && zCorridor === 'HARBOUR_NAVI') offTrunkPenalty = 35;
+      else if (allOnWestern && (zCorridor === 'CENTRAL_NORTH' || zCorridor === 'HARBOUR_NAVI')) offTrunkPenalty = 35;
+      else if (allOnHarbour && zCorridor !== 'HARBOUR_NAVI') offTrunkPenalty = 25;
+    }
+
+    const penaltyScore =
+      avgTime * 0.45 +
+      maxTime * 0.35 +
+      stdDevTime * 0.85 +
+      imbalancePenalty +
+      transferHassle +
+      detourPenalty +
+      offTrunkPenalty;
 
     return {
       zone,

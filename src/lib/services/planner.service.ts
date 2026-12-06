@@ -5195,7 +5195,27 @@ async function executePlanningEngine(
       );
       remainingBudget -= (getMandatoryCost(slot1Place) + getOptionalCostMin(slot1Place));
 
-      const slot2Place = selectPlaceForSlot(slot2Cats, slot2IsActivity, remainingBudget);
+      const activityCatList = ['ARCADE', 'BOWLING', 'ESCAPE_ROOM', 'POTTERY', 'ART_GALLERY', 'MUSEUM', 'MALL', 'PARK', 'SPORTS', 'LIVE_MUSIC', 'COMEDY'];
+      const isActivityCat = (c: string) => activityCatList.includes(String(c || '').toUpperCase());
+
+      let slot2Place: PlaceCandidate | null = null;
+      // Avoid two food stops back-to-back (e.g. Cafe -> Restaurant or Cafe -> Dessert) when an open activity exists,
+      // unless the user asked for More Food or on rare 1-in-4 culinary variants.
+      const shouldInsertActivityInSlot2 =
+        !isMoreFood &&
+        !isActivityCat(slot1Place.category) &&
+        !slot2IsActivity &&
+        i % 4 !== 3;
+      if (shouldInsertActivityInSlot2) {
+        slot2Place = selectPlaceForSlot(
+          activityCatList.filter(cat => !selectedPlanCats.has(cat)),
+          true,
+          remainingBudget
+        );
+      }
+      if (!slot2Place) {
+        slot2Place = selectPlaceForSlot(slot2Cats, slot2IsActivity, remainingBudget);
+      }
       if (!slot2Place) continue;
       plannedPlaces.push(slot2Place);
       selectedPlanCats.add(slot2Place.category.toUpperCase());
@@ -5207,10 +5227,29 @@ async function executePlanningEngine(
 
       let slot3Place: PlaceCandidate | null = null;
       if (desiredStops >= 3) {
-        slot3Place = selectPlaceForSlot(slot3Cats, slot3IsActivity, remainingBudget);
+        const hasActivityAlready = plannedPlaces.some(p => isActivityCat(p.category));
+        // Avoid stacking 3 food/drink stops when an open local activity exists in the zone
+        if (!hasActivityAlready && !isMoreFood) {
+          slot3Place = selectPlaceForSlot(
+            activityCatList.filter(cat => !selectedPlanCats.has(cat)),
+            true,
+            remainingBudget
+          );
+        }
+        if (!slot3Place && !slot2IsActivity && shouldInsertActivityInSlot2 && isActivityCat(slot2Place.category)) {
+          // Since Slot 2 took the activity, Slot 3 naturally fills the main meal / closer from slot2Cats or slot3Cats
+          slot3Place = selectPlaceForSlot(
+            [...new Set([...slot2Cats, ...slot3Cats])].filter(cat => !selectedPlanCats.has(cat)),
+            false,
+            remainingBudget
+          );
+        }
+        if (!slot3Place) {
+          slot3Place = selectPlaceForSlot(slot3Cats, slot3IsActivity, remainingBudget);
+        }
         if (!slot3Place) {
           slot3Place = selectPlaceForSlot(
-            ['DESSERT', 'CAFE', 'PARK', 'MALL', 'ARCADE'].filter(cat => !selectedPlanCats.has(cat)),
+            ['ARCADE', 'PARK', 'DESSERT', 'CAFE', 'MALL'].filter(cat => !selectedPlanCats.has(cat)),
             false,
             remainingBudget
           );
@@ -5229,10 +5268,14 @@ async function executePlanningEngine(
       if (desiredStops >= 4 && plannedPlaces.length === 3 && remainingBudget >= 80) {
         const nextArrMins = parseClockMinutes(projectedArrivalTime()) ?? 21 * 60;
         if (nextArrMins < 21 * 60 + 45) {
-          const finisherCats = ['DESSERT', 'CAFE', 'PARK', 'ART_GALLERY', 'MALL', 'ARCADE']
-            .filter(cat => !selectedPlanCats.has(cat));
-          const slot4Place = finisherCats.length > 0
-            ? selectPlaceForSlot(finisherCats, false, remainingBudget)
+          const hasActivityAlready = plannedPlaces.some(p => isActivityCat(p.category));
+          // If the plan currently lacks an activity, add an activity; otherwise add a dessert/scenic finisher.
+          // optimizeSlotSequence below will place everything in logical Cafe -> Activity -> Restaurant -> Dessert order.
+          const extraPoolCats = hasActivityAlready
+            ? ['DESSERT', 'PARK', 'CAFE'].filter(cat => !selectedPlanCats.has(cat))
+            : activityCatList.filter(cat => !selectedPlanCats.has(cat));
+          const slot4Place = extraPoolCats.length > 0
+            ? selectPlaceForSlot(extraPoolCats, !hasActivityAlready, remainingBudget)
             : null;
           if (slot4Place) {
             const distFromS3 = getHaversineDistance(
@@ -5251,6 +5294,44 @@ async function executePlanningEngine(
         }
       }
 
+      // Intelligent hangout sequence: alternate food & activity and keep Gaming/Gallery BEFORE Dinner/Dessert
+      const optimizeSlotSequence = (list: PlaceCandidate[]): PlaceCandidate[] => {
+        if (list.length <= 1) return list;
+        const cafes = list.filter(p => String(p.category).toUpperCase() === 'CAFE');
+        const mains = list.filter(p => String(p.category).toUpperCase() === 'RESTAURANT');
+        const sweets = list.filter(p => String(p.category).toUpperCase() === 'DESSERT');
+        const activities = list.filter(p => isActivityCat(p.category));
+
+        // Sort multiple activities so culture/park precedes energetic arcade/escape room when both exist
+        activities.sort((a, b) => {
+          const dayFirst = (c: string) => (['MUSEUM', 'ART_GALLERY', 'POTTERY', 'WORKSHOP', 'PAINTING', 'PARK', 'MALL'].includes(c.toUpperCase()) ? 0 : 1);
+          return dayFirst(a.category) - dayFirst(b.category);
+        });
+
+        // 2-stop plans: avoid Main Meal before Activity, keep Dessert last
+        if (list.length === 2) {
+          if (activities.length === 1 && mains.length === 1) return [activities[0], mains[0]];
+          if (activities.length === 1 && sweets.length === 1) return [activities[0], sweets[0]];
+          if (cafes.length === 1 && mains.length === 1) return [cafes[0], mains[0]];
+          if (cafes.length === 1 && sweets.length === 1) return [cafes[0], sweets[0]];
+          if (mains.length === 1 && sweets.length === 1) return [mains[0], sweets[0]];
+          if (activities.length === 1 && cafes.length === 1) {
+            const c = String(activities[0].category).toUpperCase();
+            return c === 'PARK' ? [cafes[0], activities[0]] : [activities[0], cafes[0]];
+          }
+          return list;
+        }
+
+        // 3+ stop plans:
+        // - Cafe + Activity + Restaurant -> Cafe -> Activity -> Restaurant (separates two food stops!)
+        // - Cafe + Activity + Restaurant + Dessert -> Cafe -> Activity -> Restaurant -> Dessert
+        // - Activity + Restaurant + Dessert -> Activity -> Restaurant -> Dessert (gaming/activity before food!)
+        if (cafes.length > 0 && activities.length > 0) {
+          return [...cafes, ...activities, ...mains, ...sweets];
+        }
+        return [...activities, ...cafes, ...mains, ...sweets];
+      };
+
       // Quick Plan required venue: a candidate plan is INVALID unless the
       // mandatory venue appears in it. Enforced at generation time.
       if (requiredVenueId) {
@@ -5261,7 +5342,19 @@ async function executePlanningEngine(
         }
       }
 
-      const selectedPlaces = [...plannedPlaces];
+      const selectedPlaces = optimizeSlotSequence([...plannedPlaces]);
+      const isFoodCat = (c: string) => ['CAFE', 'RESTAURANT', 'DESSERT'].includes(String(c || '').toUpperCase());
+      const hasActivityAfterMainOrSweet =
+        selectedPlaces.some((p, idx) =>
+          idx > 0 &&
+          !isFoodCat(p.category) &&
+          selectedPlaces.slice(0, idx).some(prev => ['RESTAURANT', 'DESSERT'].includes(String(prev.category).toUpperCase()))
+        );
+      if (hasActivityAfterMainOrSweet && !requiredVenueId) {
+        logRejection(`plan#${planIndex}`, `Rejected illogical late activity order`);
+        continue;
+      }
+
       if (!allowSharedVenues) {
         selectedPlaces.forEach(p => usedPlaceIds.add(p.id));
       }

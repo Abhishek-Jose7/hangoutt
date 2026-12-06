@@ -218,6 +218,10 @@ test('extended MMR towns (Kalyan, Ulhasnagar, Mira Road, Virar) resolve within b
 
   const kdZones = selectCandidateZones([kalyan, dadar], '17:30').slice(0, 6).map((z) => z.name);
   assert.ok(kdZones.some((z) => ['Mulund', 'Thane', 'Ghatkopar', 'Bhandup', 'Vikhroli', 'Kurla'].includes(z)), `expected Central trunk midpoints for Kalyan+Dadar, got ${kdZones.join(', ')}`);
+  assert.ok(!kdZones.some((z) => ['Kharghar', 'Vashi', 'Airoli', 'Belapur', 'Panvel'].includes(z)), `Kalyan+Dadar must not detour to Navi Mumbai: ${kdZones.join(', ')}`);
+
+  const bsTop = selectCandidateZones([await geocodeAddress('seawoods'), await geocodeAddress('borivali')], '17:30').slice(0, 6).map((z) => z.name);
+  assert.ok(bsTop.some((z) => ['Bandra', 'Dadar', 'Kurla'].includes(z)), `expected direct-rail Bandra/Dadar/Kurla in top 6 for Seawoods+Borivali, got ${bsTop.join(', ')}`);
 
   assert.equal(
     isHangoutWorthyCandidate({

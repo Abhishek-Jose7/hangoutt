@@ -708,6 +708,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-06T17:52:43.106Z"
+    },
+    {
+      "id": "06d0ce1f-6576-4f7e-8148-d377a221a621",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "location",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"next.config.ts\",\"public/icons/apple-touch-icon.png\",\"public/icons/icon-192.png\",\"public/icons/icon-512.png\",\"public/sw.js\",\"src/actions/admin.ts\",\"src/actions/locations.ts\",\"src/app/(app)/admin/places/page.tsx\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-06T20:27:38.696Z"
     }
   ]
 }
