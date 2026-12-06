@@ -73,55 +73,207 @@ export function getHaversineDistance(p1: LatLng, p2: LatLng): number {
   const R = 6371; // Earth radius in km
   const dLat = ((p2.lat - p1.lat) * Math.PI) / 180;
   const dLng = ((p2.lng - p1.lng) * Math.PI) / 180;
-  
+
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((p1.lat * Math.PI) / 180) *
-      Math.cos((p2.lat * Math.PI) / 180) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-      
+    Math.cos((p2.lat * Math.PI) / 180) *
+    Math.sin(dLng / 2) *
+    Math.sin(dLng / 2);
+
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 }
 
-export function selectCandidateZones(memberLocations: LatLng[]): CandidateZone[] {
+type MumbaiCorridor =
+  | 'SOUTH'
+  | 'WESTERN_CORE'
+  | 'WESTERN_NORTH'
+  | 'CENTRAL_CORE'
+  | 'CENTRAL_NORTH'
+  | 'HARBOUR_NAVI';
+
+export function getMumbaiCorridor(p: LatLng): MumbaiCorridor {
+  if (p.lng >= 72.97 && p.lat < 19.17) return 'HARBOUR_NAVI';
+  if (p.lat < 19.015 && p.lng < 72.88) return 'SOUTH';
+  // Harbour/Central junctions (Kurla, Sion, Chunabhatti, Wadala) sit east of 72.862 below lat 19.09
+  if (p.lng >= 72.862 && p.lat < 19.12 && !(p.lat >= 19.065 && p.lng < 72.875)) {
+    return 'CENTRAL_CORE';
+  }
+  if (p.lng < 72.885) return p.lat >= 19.16 ? 'WESTERN_NORTH' : 'WESTERN_CORE';
+  if (p.lat >= 19.12) return 'CENTRAL_NORTH';
+  return 'CENTRAL_CORE';
+}
+
+export function isMumbaiCrossCorridor(a: LatLng, b: LatLng): boolean {
+  const ca = getMumbaiCorridor(a);
+  const cb = getMumbaiCorridor(b);
+  if (ca === cb) return false;
+  const pair = new Set<MumbaiCorridor>([ca, cb]);
+  if (pair.has('WESTERN_NORTH') && (pair.has('HARBOUR_NAVI') || pair.has('CENTRAL_NORTH') || pair.has('CENTRAL_CORE'))) {
+    return true;
+  }
+  if (pair.has('HARBOUR_NAVI') && pair.has('WESTERN_CORE')) {
+    return true;
+  }
+  return false;
+}
+
+function getCorridorRouteParams(a: LatLng, b: LatLng): {
+  corridorFactor: number;
+  minsPerKm: number;
+  interchangePenalty: number;
+  extraFare: number;
+} {
+  const ca = getMumbaiCorridor(a);
+  const cb = getMumbaiCorridor(b);
+  const pair = new Set<MumbaiCorridor>([ca, cb]);
+
+  // Direct Harbour nodes connecting to Navi Mumbai (Kurla, Chunabhatti, Chembur, Mankhurd)
+  const isHarbourTrunkPoint = (p: LatLng) => p.lat <= 19.076 && p.lng >= 72.875 && p.lng < 72.97;
+
+  // Direct trunk lines (Western, Central, Harbour direct CSMT/Kurla/Mankhurd <-> Vashi/Panvel)
+  if (
+    ca === cb ||
+    (pair.has('WESTERN_NORTH') && (pair.has('WESTERN_CORE') || pair.has('SOUTH'))) ||
+    (pair.has('WESTERN_CORE') && pair.has('SOUTH')) ||
+    (pair.has('CENTRAL_NORTH') && (pair.has('CENTRAL_CORE') || pair.has('SOUTH'))) ||
+    (pair.has('CENTRAL_CORE') && pair.has('SOUTH')) ||
+    (pair.has('CENTRAL_CORE') && pair.has('HARBOUR_NAVI') && (isHarbourTrunkPoint(a) || isHarbourTrunkPoint(b)))
+  ) {
+    const isEastSuburbanOuter = pair.has('CENTRAL_NORTH') && Math.max(a.lng, b.lng) > 73.04;
+    return isEastSuburbanOuter
+      ? { corridorFactor: 1.24, minsPerKm: 1.5, interchangePenalty: 4, extraFare: 5 }
+      : { corridorFactor: 1.16, minsPerKm: 1.32, interchangePenalty: 0, extraFare: 0 };
+  }
+
+  // Powai/Ghatkopar/Vikhroli <-> Harbour/Navi requires feeder/interchange via Kurla, Ghatkopar or Vikhroli
+  if (pair.has('CENTRAL_CORE') && pair.has('HARBOUR_NAVI')) {
+    return { corridorFactor: 1.22, minsPerKm: 1.48, interchangePenalty: 8, extraFare: 5 };
+  }
+
+  // Harbour / South across creek to Navi Mumbai (via Wadala/Vashi Bridge)
+  if (pair.has('SOUTH') && pair.has('HARBOUR_NAVI')) {
+    return { corridorFactor: 1.36, minsPerKm: 1.52, interchangePenalty: 6, extraFare: 5 };
+  }
+
+  // Trans-Harbour Line connects Thane directly with Navi Mumbai (Airoli -> Panvel)
+  if (pair.has('CENTRAL_NORTH') && pair.has('HARBOUR_NAVI')) {
+    const eastDombivli = Math.max(a.lng, b.lng) > 73.04 && Math.max(a.lat, b.lat) > 19.19;
+    return eastDombivli
+      ? { corridorFactor: 1.26, minsPerKm: 1.65, interchangePenalty: 10, extraFare: 5 }
+      : { corridorFactor: 1.2, minsPerKm: 1.45, interchangePenalty: 4, extraFare: 0 };
+  }
+
+  // Single junction/Metro interchange (Western Core <-> Central Core/North e.g. Andheri <-> Ghatkopar/Powai)
+  if (
+    (pair.has('WESTERN_CORE') && pair.has('CENTRAL_CORE')) ||
+    (pair.has('WESTERN_CORE') && pair.has('CENTRAL_NORTH'))
+  ) {
+    return { corridorFactor: 1.22, minsPerKm: 1.5, interchangePenalty: 6, extraFare: 5 };
+  }
+
+  // Multi-line transfer across park/creek (e.g. Virar <-> Seawoods, Borivali <-> Thane)
+  if (pair.has('WESTERN_NORTH') && pair.has('HARBOUR_NAVI')) {
+    return { corridorFactor: 1.32, minsPerKm: 1.88, interchangePenalty: 20, extraFare: 10 };
+  }
+  return { corridorFactor: 1.3, minsPerKm: 1.8, interchangePenalty: 16, extraFare: 10 };
+}
+
+export function estimateMumbaiCorridorTravel(from: LatLng, to: LatLng, outingTime?: string | null) {
+  let isPeakTraffic = false;
+  if (outingTime) {
+    let hour = 12;
+    const match24 = outingTime.match(/^(\d{1,2}):(\d{2})$/);
+    if (match24) {
+      hour = parseInt(match24[1], 10);
+    } else {
+      const match12 = outingTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+      if (match12) {
+        hour = parseInt(match12[1], 10);
+        const ampm = match12[3].toUpperCase();
+        if (ampm === 'PM' && hour !== 12) hour += 12;
+        if (ampm === 'AM' && hour === 12) hour = 0;
+      }
+    }
+    if ((hour >= 8 && hour < 11) || (hour >= 17 && hour < 21)) {
+      isPeakTraffic = true;
+    }
+  }
+
+  const dist = getHaversineDistance(from, to);
+  const { corridorFactor, minsPerKm, interchangePenalty, extraFare } = getCorridorRouteParams(from, to);
+  const corridorDist = dist * corridorFactor;
+
+  let walkingTime = 0;
+  let autoTime = 0;
+  let autoCost = 0;
+  let trainTime = 0;
+  let trainCost = 0;
+
+  if (dist < 2) {
+    walkingTime = Math.round(corridorDist * 11.5);
+  } else if (dist >= 2 && dist < 5.5) {
+    walkingTime = Math.round(0.55 * 11.5);
+    const autoDist = Math.max(0.5, corridorDist - 0.55);
+    autoTime = Math.round(autoDist * (isPeakTraffic ? 5.2 : 3.6));
+    autoCost = Math.round(26 + Math.max(0, autoDist - 1.5) * 17);
+  } else {
+    walkingTime = Math.round(1.3 * 11.5);
+    autoTime = Math.round(1.5 * (isPeakTraffic ? 5.2 : 3.6));
+    autoCost = 26;
+    const trainDist = Math.max(0, corridorDist - 2.5);
+    trainTime = Math.round(trainDist * minsPerKm) + 8 + interchangePenalty;
+    trainCost = (trainDist < 10 ? 10 : trainDist < 25 ? 15 : trainDist < 45 ? 25 : 35) + extraFare;
+  }
+
+  const totalTime = walkingTime + autoTime + trainTime;
+  const totalCost = autoCost + trainCost;
+
+  return {
+    walkingTime,
+    autoTime,
+    autoCost,
+    trainTime,
+    trainCost,
+    totalTime,
+    totalCost,
+    distanceKm: Math.round(corridorDist * 100) / 100,
+  };
+}
+
+export function selectCandidateZones(memberLocations: LatLng[], outingTime?: string | null): CandidateZone[] {
   if (memberLocations.length === 0) {
     return MUMBAI_ZONES.slice(0, 4); // Default fallback
   }
 
-  // Force candidate pool to Mumbai
   const candidatePool = MUMBAI_ZONES;
 
-  // Score each candidate zone based on distance averages and disparities (fairness)
+  // Score each zone using corridor-calibrated Mumbai travel times + travel-time fairness (disparity penalty).
   const scoredZones = candidatePool.map((zone) => {
-    const distances = memberLocations.map((member) => getHaversineDistance(member, zone));
-    
-    const avgDistance = distances.reduce((sum, d) => sum + d, 0) / distances.length;
-    const maxDistance = Math.max(...distances);
-    
-    // Standard deviation of distances (Travel fairness metric)
-    const variance = distances.reduce((sum, d) => sum + Math.pow(d - avgDistance, 2), 0) / distances.length;
-    const stdDev = Math.sqrt(variance);
+    const times = memberLocations.map((member) => estimateMumbaiCorridorTravel(member, zone, outingTime).totalTime);
+    const avgTime = times.reduce((sum, t) => sum + t, 0) / times.length;
+    const maxTime = Math.max(...times);
+    const minTime = Math.min(...times);
+    const variance = times.reduce((sum, t) => sum + Math.pow(t - avgTime, 2), 0) / times.length;
+    const stdDevTime = Math.sqrt(variance);
+    const spread = maxTime - minTime;
 
-    // Composite travel penalty (lower is better)
-    // Minimizes overall distance, caps extreme commute times for any single member, and ensures fairness (stdDev)
-    const penaltyScore = avgDistance * 0.5 + maxDistance * 0.3 + stdDev * 0.2;
+    // Penalize unbalanced endpoints heavily when spread > 25m
+    const imbalancePenalty = memberLocations.length > 1 && spread > 25 ? (spread - 25) * 0.45 : 0;
+    const penaltyScore = avgTime * 0.45 + maxTime * 0.35 + stdDevTime * 0.85 + imbalancePenalty;
 
     return {
       zone,
-      avgDistance,
-      maxDistance,
-      stdDev,
+      avgTime,
+      maxTime,
+      stdDevTime,
       penaltyScore,
     };
   });
 
-  // Sort by penalty score ascending (most balanced first)
   scoredZones.sort((a, b) => a.penaltyScore - b.penaltyScore);
 
-  // Return top 20 zones to give the planner engine a larger pool to randomly sample from
-  // This ensures regeneration can produce genuinely different zone picks each time
   const count = Math.min(candidatePool.length, 20);
   return scoredZones.slice(0, count).map((item) => item.zone);
 }

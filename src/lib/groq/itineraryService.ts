@@ -43,11 +43,33 @@ function hydrateFromDrafts(parsed: any, drafts: any[]): any {
       };
     });
 
+    const draftTagline = typeof draft.tagline === 'string' ? draft.tagline : '';
+    const candidateTagline = typeof item?.tagline === 'string' && item.tagline.trim().length >= 5 ? item.tagline.trim() : draftTagline;
+    const slotCats = new Set(hydratedSlots.map((s: any) => String(s?.category ?? '').toUpperCase()));
+    const lowerTagline = candidateTagline.toLowerCase();
+    const firstArrival = String(hydratedSlots[0]?.arrivalTime ?? '');
+    const hourMatch = firstArrival.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    let firstHour = 12;
+    if (hourMatch) {
+      firstHour = parseInt(hourMatch[1], 10);
+      const ampm = (hourMatch[3] || '').toUpperCase();
+      if (ampm === 'PM' && firstHour !== 12) firstHour += 12;
+      if (ampm === 'AM' && firstHour === 12) firstHour = 0;
+    }
+    const falseClaim =
+      ((lowerTagline.includes('bowling') && !slotCats.has('BOWLING')) ||
+        (lowerTagline.includes('arcade') && !slotCats.has('ARCADE')) ||
+        (lowerTagline.includes('pottery') && !slotCats.has('POTTERY')) ||
+        ((lowerTagline.includes('gallery') || lowerTagline.includes('galleries') || lowerTagline.includes('museum')) &&
+          !slotCats.has('ART_GALLERY') && !slotCats.has('ART_EXHIBITION') && !slotCats.has('MUSEUM')) ||
+        ((lowerTagline.includes('dinner') || lowerTagline.includes('great meal')) && !slotCats.has('RESTAURANT')) ||
+        (firstHour >= 17 && (lowerTagline.includes('day out') || lowerTagline.includes('morning'))));
+
     return {
       ...item,
       id: item?.id || draft.id,
       name: item?.name || draft.name,
-      tagline: typeof item?.tagline === 'string' && item.tagline.trim().length >= 5 ? item.tagline : draft.tagline,
+      tagline: falseClaim || !candidateTagline ? draftTagline : candidateTagline,
       budgetTier: draft.budgetTier ?? item?.budgetTier,
       totalEstimatedCostPerHead: draft.totalEstimatedCostPerHead ?? item?.totalEstimatedCostPerHead ?? 0,
       totalDurationMinutes: draft.totalDurationMinutes ?? item?.totalDurationMinutes ?? 120,

@@ -10,6 +10,7 @@ interface MarkerData {
   lngLat: [number, number];
   popupText?: string;
   isActive?: boolean;
+  label?: string;
 }
 
 interface MapProps {
@@ -44,6 +45,16 @@ interface MapProps {
   markers?: MarkerData[];
 
   /**
+   * Optional ordered [lng, lat] path coordinates to draw a route polyline.
+   */
+  routeCoordinates?: [number, number][];
+
+  /**
+   * Automatically fit the viewport to include all markers/route coordinates.
+   */
+  fitMarkers?: boolean;
+
+  /**
    * Callback when a marker is clicked.
    */
   onMarkerClick?: (markerId: string) => void;
@@ -52,6 +63,12 @@ interface MapProps {
    * Additional CSS classes for the map wrapper container.
    */
   className?: string;
+
+  /**
+   * Tile style provider.
+   * @default 'esri'
+   */
+  tileProvider?: 'esri' | 'openfreemap';
 }
 
 function Map({
@@ -60,10 +77,16 @@ function Map({
   height = '500px',
   width = '100%',
   markers = [],
+  routeCoordinates,
+  fitMarkers = false,
   onMarkerClick,
   className = '',
+  tileProvider = 'esri',
 }: MapProps) {
-  preconnect('https://services.arcgisonline.com', { crossOrigin: 'anonymous' });
+  preconnect(
+    tileProvider === 'openfreemap' ? 'https://tiles.openfreemap.org' : 'https://services.arcgisonline.com',
+    { crossOrigin: 'anonymous' }
+  );
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<maplibregl.Map | null>(null);
   const activeMarkersRef = useRef<maplibregl.Marker[]>([]);
@@ -141,7 +164,7 @@ function Map({
     const map = new maplibregl.Map({
       container,
       cooperativeGestures: true,
-      style: inlineDarkStyle,
+      style: tileProvider === 'openfreemap' ? 'https://tiles.openfreemap.org/styles/liberty' : inlineDarkStyle,
       center: initialCenterRef.current,
       zoom: initialZoomRef.current,
       minZoom: 9,
@@ -167,7 +190,7 @@ function Map({
       map.remove();
       mapInstance.current = null;
     };
-  }, []);
+  }, [tileProvider]);
 
   // Fly/pan smoothly when camera coordinates actually change after mount
   useEffect(() => {
@@ -209,7 +232,28 @@ function Map({
       el.style.justifyContent = 'center';
       el.style.cursor = markerData.isActive ? 'default' : 'pointer';
 
-      if (markerData.isActive) {
+      if (markerData.label) {
+        const badgeSize = markerData.isActive ? 28 : 24;
+        el.style.width = `${badgeSize}px`;
+        el.style.height = `${badgeSize}px`;
+        el.textContent = '';
+        const pill = document.createElement('span');
+        pill.style.width = `${badgeSize}px`;
+        pill.style.height = `${badgeSize}px`;
+        pill.style.borderRadius = '9999px';
+        pill.style.display = 'inline-flex';
+        pill.style.alignItems = 'center';
+        pill.style.justifyContent = 'center';
+        pill.style.fontSize = '10px';
+        pill.style.fontWeight = '700';
+        pill.style.fontFamily = 'monospace';
+        pill.style.color = '#FFFFFF';
+        pill.style.backgroundColor = markerData.isActive ? '#DC143C' : '#18181b';
+        pill.style.border = markerData.isActive ? '2px solid #FFFFFF' : '2px solid #DC143C';
+        pill.style.boxShadow = '0 2px 10px rgba(0,0,0,0.45)';
+        pill.textContent = markerData.label;
+        el.appendChild(pill);
+      } else if (markerData.isActive) {
         // Exact even integer sizes (32 / 16 / 10) share the exact (16, 16) center with no translate() collision.
         el.innerHTML = `
           <span style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
@@ -248,7 +292,63 @@ function Map({
 
       activeMarkersRef.current.push(mapMarker);
     });
-  }, [markers]);
+
+    if (fitMarkers && markers.length > 0) {
+      const bounds = new maplibregl.LngLatBounds();
+      markers.forEach((m) => bounds.extend(m.lngLat));
+      (routeCoordinates ?? []).forEach((pt) => bounds.extend(pt));
+      if (!bounds.isEmpty()) {
+        map.fitBounds(bounds, { padding: 52, maxZoom: 15, duration: 500 });
+      }
+    }
+  }, [markers, fitMarkers, routeCoordinates]);
+
+  // Draw or update optional route polyline overlay
+  useEffect(() => {
+    const map = mapInstance.current;
+    if (!map) return;
+
+    const coords = routeCoordinates && routeCoordinates.length >= 2 ? routeCoordinates : [];
+    const applyRoute = () => {
+      const existingSource = map.getSource('hangout-route') as maplibregl.GeoJSONSource | undefined;
+      const featureCollection: GeoJSON.FeatureCollection = {
+        type: 'FeatureCollection',
+        features: coords.length >= 2
+          ? [{
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: coords },
+            }]
+          : [],
+      };
+
+      if (existingSource) {
+        existingSource.setData(featureCollection);
+      } else if (coords.length >= 2) {
+        map.addSource('hangout-route', { type: 'geojson', data: featureCollection });
+        map.addLayer({
+          id: 'hangout-route-glow',
+          type: 'line',
+          source: 'hangout-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': '#DC143C', 'line-width': 7, 'line-opacity': 0.25 },
+        });
+        map.addLayer({
+          id: 'hangout-route-line',
+          type: 'line',
+          source: 'hangout-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': '#ff4d6d', 'line-width': 3, 'line-opacity': 0.95 },
+        });
+      }
+    };
+
+    if (map.isStyleLoaded()) {
+      applyRoute();
+    } else {
+      map.once('load', applyRoute);
+    }
+  }, [routeCoordinates]);
 
   return (
     <div

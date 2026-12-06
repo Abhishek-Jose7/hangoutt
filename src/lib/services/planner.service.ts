@@ -8,7 +8,15 @@ import { planRepository, type PlanWithSlots } from '../repositories/plan.reposit
 import { historyRepository } from '../repositories/history.repository';
 import { recommendationService } from './recommendation.service';
 import { generateItineraries } from '../groq/itineraryService';
-import { selectCandidateZones, getHaversineDistance, LatLng, MUMBAI_ZONES } from '../algorithms/zoneSelection';
+import {
+  selectCandidateZones,
+  getHaversineDistance,
+  LatLng,
+  MUMBAI_ZONES,
+  isMumbaiCrossCorridor as isCrossCorridorZone,
+  estimateMumbaiCorridorTravel,
+} from '../algorithms/zoneSelection';
+import { getDirectionsForLegs } from '../maps/directions';
 import { db, safeTransaction } from '../db/client';
 import { isHangoutApiConfigured, hangoutApi } from '../cloudflare/hangoutApi';
 import { users, groups, plans, planSlots, memberTravelMetrics, zones, places, placeCategories, placeCosts, placeScores, experiences, zoneFallbacks, rankingMetrics, featuredExperiences, discoveryQueue, apiBudget } from '../db/schema';
@@ -19,66 +27,12 @@ import { validateStatusTransition } from './group.service';
 import { searchNearbyVenues } from '../maps/places';
 import { getCategoryImageUrl } from '../utils/categoryImages';
 
-function calculateMumbaiTravelBreakdown(from: LatLng, to: LatLng, outingTime?: string | null) {
-  let isPeakTraffic = false;
-  if (outingTime) {
-    let hour = 12;
-    const match24 = outingTime.match(/^(\d{1,2}):(\d{2})$/);
-    if (match24) {
-      hour = parseInt(match24[1]);
-    } else {
-      const match12 = outingTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-      if (match12) {
-        hour = parseInt(match12[1]);
-        const ampm = match12[3].toUpperCase();
-        if (ampm === 'PM' && hour !== 12) hour += 12;
-        if (ampm === 'AM' && hour === 12) hour = 0;
-      }
-    }
-    // Peak hours: 8-11 AM, 5-8:30 PM
-    if ((hour >= 8 && hour < 11) || (hour >= 17 && hour < 21)) {
-      isPeakTraffic = true;
-    }
-  }
+export function isMumbaiCrossCorridor(a: LatLng, b: LatLng): boolean {
+  return isCrossCorridorZone(a, b);
+}
 
-  const dist = getHaversineDistance(from, to);
-
-  let walkingTime = 0;
-  let autoTime = 0;
-  let autoCost = 0;
-  let trainTime = 0;
-  let trainCost = 0;
-
-  if (dist < 2) {
-    walkingTime = Math.round(dist * 12);
-  } else if (dist >= 2 && dist < 5) {
-    // Walk (0.7 km) + Auto (dist - 0.7 km)
-    walkingTime = Math.round(0.7 * 12);
-    const autoDist = dist - 0.7;
-    autoTime = Math.round(autoDist * (isPeakTraffic ? 6.0 : 4.0));
-    autoCost = Math.round(23 + Math.max(0, autoDist - 1.5) * 15);
-  } else {
-    // Multi-modal: Auto to station (1.5km) + Walk (0.5km) + Train (dist - 2.5km) + Walk destination (1.0km)
-    walkingTime = Math.round(1.5 * 12); // total walking distance 1.5km
-    autoTime = Math.round(1.5 * (isPeakTraffic ? 6.0 : 4.0));
-    autoCost = 23; // base auto fare
-    const trainDist = Math.max(0, dist - 2.5);
-    trainTime = Math.round(trainDist * 1.5) + 5; // 1.5 mins per km + 5 mins waiting
-    trainCost = trainDist < 10 ? 10 : trainDist < 20 ? 15 : trainDist < 30 ? 20 : 30;
-  }
-
-  const totalTime = walkingTime + autoTime + trainTime;
-  const totalCost = autoCost + trainCost;
-
-  return {
-    walkingTime,
-    autoTime,
-    autoCost,
-    trainTime,
-    trainCost,
-    totalTime,
-    totalCost
-  };
+export function calculateMumbaiTravelBreakdown(from: LatLng, to: LatLng, outingTime?: string | null) {
+  return estimateMumbaiCorridorTravel(from, to, outingTime);
 }
 
 function parseClockMinutes(value: unknown): number | null {
@@ -239,6 +193,7 @@ interface PlaceCandidate {
   openingHoursJson?: string | null;
   isFallback?: boolean;
   isZoneCurated?: boolean;
+  score?: number;
 }
 
 export function validateCoordinates(lat: number, lng: number): boolean {
@@ -250,17 +205,17 @@ const PLANNER_REQUIRED_CATEGORIES: VenueCategory[] = [
 ];
 
 const REACTIVE_CATEGORY_COSTS: Record<string, { mandatory: number; min: number; max: number }> = {
-  CAFE:        { mandatory: 0,   min: 200, max: 600  },
-  RESTAURANT:  { mandatory: 0,   min: 300, max: 1000 },
-  DESSERT:     { mandatory: 0,   min: 150, max: 400  },
-  PARK:        { mandatory: 0,   min: 0,   max: 0    },
-  ARCADE:      { mandatory: 100, min: 50,  max: 100  },
-  BOWLING:     { mandatory: 200, min: 50,  max: 150  },
-  ESCAPE_ROOM: { mandatory: 400, min: 0,   max: 100  },
-  MUSEUM:      { mandatory: 150, min: 0,   max: 0    },
-  MALL:        { mandatory: 0,   min: 100, max: 500  },
-  SPORTS:      { mandatory: 150, min: 50,  max: 100  },
-  MOVIE:       { mandatory: 250, min: 0,   max: 100  },
+  CAFE: { mandatory: 0, min: 200, max: 600 },
+  RESTAURANT: { mandatory: 0, min: 300, max: 1000 },
+  DESSERT: { mandatory: 0, min: 150, max: 400 },
+  PARK: { mandatory: 0, min: 0, max: 0 },
+  ARCADE: { mandatory: 100, min: 50, max: 100 },
+  BOWLING: { mandatory: 200, min: 50, max: 150 },
+  ESCAPE_ROOM: { mandatory: 400, min: 0, max: 100 },
+  MUSEUM: { mandatory: 150, min: 0, max: 0 },
+  MALL: { mandatory: 0, min: 100, max: 500 },
+  SPORTS: { mandatory: 150, min: 50, max: 100 },
+  MOVIE: { mandatory: 250, min: 0, max: 100 },
 };
 
 function getFallbackImageUrl(category: string, name?: string): string {
@@ -471,10 +426,14 @@ const NON_HANGOUT_FOOD_PATTERNS = [
 const LOW_INTENT_CHAIN_PATTERNS = [
   'mcdonald', 'domino', 'kfc', 'subway', 'burger king', 'pizza hut',
   'barbeque nation', 'bbq nation', 'monginis', 'ribbons and balloons',
-  'cafe coffee day', 'cafÃ© coffee day', 'ccd', 'mad over donuts',
-  'belgian waffle', 'naturals ice cream', 'starbucks', 'barista', 'mccafÃ©',
-  'mccafe', 'coffee day express'
+  'cafe coffee day', 'ccd', 'mad over donuts',
+  'belgian waffle', 'naturals ice cream', 'starbucks', 'barista',
+  'mccafe', 'coffee day express', 'chaayos'
 ];
+
+function stripDiacritics(input: string): string {
+  return input.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
 
 function hasAnyPattern(text: string, patterns: string[]) {
   return patterns.some(pattern => text.includes(pattern));
@@ -519,7 +478,8 @@ const GENERIC_ACTIVITY_LABEL_PATTERNS = [
 const NON_HANGOUT_SPOT_PATTERNS = [
   'cloud kitchen', 'delivery kitchen', 'dark kitchen', 'home-bakery', 'home bakery',
   'cake shop', 'cakeshop', 'cake studio', 'cake order', 'custom cake', 'bake for mee', 'cakes & chocolates',
-  'photo frame', 'picture frame', 'caterers', 'catering service', 'tiffin service',
+  'photo frame', 'picture frame', 'caterers', 'caterings', 'catering service', 'tiffin service',
+  'students lounge', 'student lounge', 'iit bombay', 'iitb ', 'hostel canteen', 'mess ',
   'drawing', 'elementary', 'intermediate', 'nid', 'uceed', 'nift', 'nata',
   'entrance exam', 'coaching', 'classes', 'tuition', 'institute', 'academy',
   'mindseed', 'preschool', 'school', 'learning centre', 'learning center',
@@ -540,9 +500,9 @@ export function isHangoutWorthyCandidate(candidate: { name: string; category: st
 
   const rating = candidate.rating ?? null;
   const reviewCount = candidate.reviewCount ?? 0;
-  const nameLower = ` ${candidate.name.toLowerCase()} `; // pad for word-boundary substr checks
-  const addrLower = (candidate.address ?? '').toLowerCase();
-  const normalized = `${candidate.name} ${candidate.address ?? ''}`.toLowerCase();
+  const nameLower = ` ${stripDiacritics(candidate.name).toLowerCase()} `; // pad + accent-fold for checks
+  const addrLower = stripDiacritics(candidate.address ?? '').toLowerCase();
+  const normalized = stripDiacritics(`${candidate.name} ${candidate.address ?? ''}`).toLowerCase();
 
   // Hard reject: cloud kitchens, coaching classes, entrance exam prep institutes, takeaway cake studios
   if (hasAnyPattern(normalized, NON_HANGOUT_SPOT_PATTERNS)) return false;
@@ -1832,18 +1792,18 @@ export function generateWhyRecommended(plan: any, groupData: any): string[] {
 
   // 1. Travel compatibility
   if (plan.longestTravelTime <= 45) {
-    reasons.push("âœ“ Everyone travels under 45 min");
+    reasons.push("✓ Everyone travels under 45 min");
   } else if (plan.longestTravelTime <= 60) {
-    reasons.push("âœ“ Max travel time under 1 hour");
+    reasons.push("✓ Max travel time under 1 hour");
   } else {
-    reasons.push("âœ“ Balanced travel times for group");
+    reasons.push("✓ Balanced travel times for group");
   }
 
   // 2. Budget compatibility
   if (plan.budgetTier === 'BUDGET_FRIENDLY' || plan.budgetTier === 'TRAVEL_FRIENDLY') {
-    reasons.push("âœ“ Highly pocket-friendly costs");
+    reasons.push("✓ Highly pocket-friendly costs");
   } else if (plan.budgetScore >= 0.8) {
-    reasons.push("âœ“ Fits group budget parameters");
+    reasons.push("✓ Fits group budget parameters");
   }
 
   // 3. Venue quality / Highest rated
@@ -1853,9 +1813,9 @@ export function generateWhyRecommended(plan: any, groupData: any): string[] {
     const maxRating = Math.max(...ratings);
     if (maxRating >= 4.5) {
       const bestSlot = slots.find((s: any) => s.rating === maxRating);
-      reasons.push(`âœ“ Includes top-rated ${bestSlot?.name || 'venue'} (${maxRating}â˜…)`);
+      reasons.push(`✓ Includes top-rated ${bestSlot?.name || 'venue'} (${maxRating}★)`);
     } else {
-      reasons.push("âœ“ High quality venue selection");
+      reasons.push("✓ High quality venue selection");
     }
   }
 
@@ -1870,15 +1830,15 @@ export function generateWhyRecommended(plan: any, groupData: any): string[] {
   if (isRainySeason) {
     const hasOutdoor = slots.some((s: any) => ['PARK', 'PROMENADE', 'BEACH', 'OUTDOOR'].includes(s.category.toUpperCase()));
     if (!hasOutdoor) {
-      reasons.push("âœ“ 100% indoor/monsoon protected");
+      reasons.push("✓ 100% indoor/monsoon protected");
     } else {
-      reasons.push("âœ“ Monsoon active - outdoor travel caution");
+      reasons.push("✓ Monsoon active - outdoor travel caution");
     }
   }
 
   // 5. Vibe / Preference fit
   const overallFit = Math.round(plan.score * 100);
-  reasons.push(`âœ“ Fits ${overallFit}% of preferences`);
+  reasons.push(`✓ Fits ${overallFit}% of preferences`);
 
   return reasons;
 }
@@ -1894,7 +1854,8 @@ export function getMealTypeForSlot(category: string, arrivalTime?: string | null
   if (hour < 10) return 'BREAKFAST';
   if (hour < 12) return 'BRUNCH';
   if (hour < 16) return cat === 'CAFE' ? 'SNACKS' : 'LUNCH';
-  if (hour < 22) return cat === 'CAFE' ? 'SNACKS' : 'DINNER';
+  if (cat === 'RESTAURANT') return hour < 23.25 ? 'DINNER' : 'LATE_NIGHT_BITE';
+  if (hour < 22) return 'SNACKS';
   return 'LATE_NIGHT_BITE';
 }
 
@@ -1914,26 +1875,27 @@ function getMealCopy(mealType: MealType): string {
 function getSlotDescription(slotName: string, category: string, zoneName: string, arrivalTime?: string | null): string {
   const cat = category.toUpperCase();
   const mealType = getMealTypeForSlot(cat, arrivalTime);
-  const mealCopy = getMealCopy(mealType);
+  const mealLabel = mealType ? mealType.toLowerCase().replaceAll('_', ' ') : '';
   const descriptions: Record<string, string> = {
-    'CAFE': `${mealCopy} at ${slotName}; order something easy to share and leave time for a proper catch-up.`,
-    'RESTAURANT': `${mealCopy} at ${slotName}; share a few plates so the group can actually try the menu.`,
-    'PARK': `Take a slower walk through ${slotName}, with room for photos, people-watching, and a reset between stops.`,
-    'MALL': `Window shop at ${slotName}, cool off in the AC, and explore group hangouts.`,
-    'DESSERT': `Grab milkshakes, ice cream, or waffles at ${slotName} for a great final chat.`,
-    'ARCADE': `Unleash your competitive streak at ${slotName} with simulator games and group challenges.`,
-    'BOWLING': `Lace up your bowling shoes at ${slotName} and challenge the group to a match.`,
-    'ESCAPE_ROOM': `Put your heads together at ${slotName}, crack the clues, and escape.`,
-    'MUSEUM': `Explore exhibits and interactive displays at ${slotName} together.`,
-    'SPORTS': `Fun and games at ${slotName} to get the blood pumping.`,
-    'MOVIE': `Catch a movie at ${slotName} with the group.`,
-    'POTTERY': `Get creative at ${slotName} with a hands-on pottery session.`,
-    'WORKSHOP': `Learn something new at ${slotName} with a fun group workshop.`,
-    'PAINTING': `Make something worth taking home at ${slotName} in a guided painting session.`,
-    'COMEDY': `Catch a live comedy set at ${slotName}; arrive early enough to settle in before the show.`,
-    'LIVE_MUSIC': `Hear a live set at ${slotName}; keep the rest of the night loose around the music.`,
+    'CAFE': `Coffee and light bites at ${slotName} (${mealLabel || 'cafe stop'}) in ${zoneName}.`,
+    'RESTAURANT': `Sit-down ${mealLabel || 'meal'} at ${slotName} in ${zoneName}.`,
+    'PARK': `Open-air walk around ${slotName} in ${zoneName}.`,
+    'MALL': `Browse shops and indoor hangout spots at ${slotName}.`,
+    'DESSERT': `Waffles, ice cream, or pastries at ${slotName}.`,
+    'ARCADE': `Multiplayer games and arcade challenges at ${slotName}.`,
+    'BOWLING': `Bowling lanes and group games at ${slotName}.`,
+    'ESCAPE_ROOM': `60-minute escape room session at ${slotName}.`,
+    'MUSEUM': `Exhibits and galleries at ${slotName}.`,
+    'ART_GALLERY': `Gallery exhibits at ${slotName} in ${zoneName}.`,
+    'SPORTS': `Group sports and active play at ${slotName}.`,
+    'MOVIE': `Film screening at ${slotName}.`,
+    'POTTERY': `Guided pottery session at ${slotName}.`,
+    'WORKSHOP': `Hands-on group workshop at ${slotName}.`,
+    'PAINTING': `Guided painting session at ${slotName}.`,
+    'COMEDY': `Live stand-up show at ${slotName}.`,
+    'LIVE_MUSIC': `Live music set at ${slotName}.`,
   };
-  return descriptions[cat] || `Meet up at ${slotName} in ${zoneName} and keep the pace easy for everyone.`;
+  return descriptions[cat] || `${slotName} in ${zoneName}.`;
 }
 
 export async function buildFallbackItineraryDataForEval(
@@ -2077,7 +2039,7 @@ async function buildFallbackItineraryData(
       optionalCostMax: p.optionalCostMax,
       imageUrl: p.imageUrl || null,
       sourceUrl: p.sourceUrl || null
-      ,openingHoursJson: p.openingHoursJson || null
+      , openingHoursJson: p.openingHoursJson || null
     }))
     .filter((c: any) => hasMoviePreference || c.category.toUpperCase() !== 'MOVIE')
     .filter((c: any) => isHangoutWorthyCandidate(c));
@@ -2144,7 +2106,7 @@ async function buildFallbackItineraryData(
         optionalCostMax: p.optionalCostMax,
         imageUrl: p.imageUrl || null,
         sourceUrl: p.sourceUrl || null
-        ,openingHoursJson: p.openingHoursJson || null
+        , openingHoursJson: p.openingHoursJson || null
       }))
       .filter((c: any) => hasMoviePreference || c.category.toUpperCase() !== 'MOVIE')
       .filter((c: any) => isHangoutWorthyCandidate(c));
@@ -2173,7 +2135,7 @@ async function buildFallbackItineraryData(
     } catch {
       try {
         parsedOptions = String(groupData.generationOptions).split(',').map(o => o.trim());
-      } catch {}
+      } catch { }
     }
   }
 
@@ -2248,7 +2210,7 @@ async function buildFallbackItineraryData(
         c.estimatedCostPerHead <= maxC &&
         isVenueOpenAtTime(c.category, projectedArrivalTime(), c.openingHoursJson, groupData.outingDate)
       );
-      
+
       let candidate: PlaceCandidate | undefined = matchingCandidates[Math.floor(Math.random() * Math.min(3, matchingCandidates.length))];
 
       if (!candidate) {
@@ -2316,9 +2278,10 @@ async function buildFallbackItineraryData(
 
   const slots = selectedPlaces.map((place, slotIdx) => {
     const duration = getDurationForCategory(place.category);
-    let arrivalTime = groupData.outingTime || '11:00 AM';
+    const startClock = formatTime12h(groupData.outingTime || '11:00 AM');
+    let arrivalTime = startClock;
     if (slotIdx > 0) {
-      let prevTime = groupData.outingTime || '11:00 AM';
+      let prevTime = startClock;
       for (let i = 0; i < slotIdx; i++) {
         const prevPlace = selectedPlaces[i];
         const prevDuration = getDurationForCategory(prevPlace.category);
@@ -2370,7 +2333,7 @@ async function buildFallbackItineraryData(
       arrivalTime,
       mealType: getMealTypeForSlot(place.category, arrivalTime),
       durationMinutes: duration,
-      travelToNextMinutes: slotIdx === 2 ? null : 15,
+      travelToNextMinutes: slotIdx === selectedPlaces.length - 1 ? null : 15,
       // Show what the user WILL spend on average (mandatory + typical
       // discretionary min), not the raw catalog headline. Matches what the
       // plan-total ₹s sum to.
@@ -2396,9 +2359,17 @@ async function buildFallbackItineraryData(
       groupData?.outingTime
     );
 
+    const hopDistKm = Math.max(0.15, Math.round(getHaversineDistance({ lat: current.lat, lng: current.lng }, { lat: next.lat, lng: next.lng }) * 1.28 * 100) / 100);
+    const legMode = hop.trainTime > 0 ? 'TRAIN' : hop.autoTime > 0 ? 'AUTO' : 'WALK';
     current.travelToNextMinutes = hop.totalTime;
-    (current as any).travelToNextCost = Math.ceil(hop.totalCost / Math.min(3, presentMembers.length));
-    (current as any).travelToNextMode = hop.trainTime > 0 ? 'TRAIN' : hop.autoTime > 0 ? 'AUTO' : 'WALK';
+    (current as any).travelToNextDistanceKm = hopDistKm;
+    (current as any).travelToNextCost = legMode === 'WALK' ? 0 : Math.ceil(hop.totalCost / Math.min(3, presentMembers.length));
+    (current as any).travelToNextMode = legMode;
+    (current as any).travelToNextRouteSummary = legMode === 'WALK'
+      ? `Walk ${hopDistKm.toFixed(1)} km (~${hop.totalTime} min)`
+      : legMode === 'TRAIN'
+        ? `Auto + Local Train ${hopDistKm.toFixed(1)} km (~${hop.totalTime} min)`
+        : `Auto / Cab ${hopDistKm.toFixed(1)} km (~${hop.totalTime} min)`;
     (current as any).travelToNextBreakdown = {
       walkMin: hop.walkingTime,
       autoMin: hop.autoTime,
@@ -2415,7 +2386,7 @@ async function buildFallbackItineraryData(
 
   presentLocations.forEach(loc => {
     const breakdown = calculateMumbaiTravelBreakdown({ lat: loc.lat, lng: loc.lng }, { lat: activeZoneObj.lat, lng: activeZoneObj.lng }, groupData.outingTime);
-    
+
     totalTimes.push(breakdown.totalTime);
     totalCosts.push(breakdown.totalCost);
 
@@ -2790,11 +2761,69 @@ const CONVERSATION_SCORES: Record<string, number> = {
   MALL: 3,
 };
 
+function formatTime12h(timeStr: string): string {
+  return addMinutesToTimeString(timeStr, 0);
+}
+
+function buildTruthfulTagline(
+  zoneName: string,
+  slots: Array<{ category?: string; name?: string; arrivalTime?: string }>,
+  firstArrivalTime?: string | null,
+  budgetTier?: string | null
+): string {
+  const hour = parseOutingHour(firstArrivalTime);
+  const timeWord = hour >= 20 ? 'late-evening' : hour >= 17 ? 'evening' : hour >= 12 ? 'afternoon' : 'morning';
+  const timeCap = timeWord.charAt(0).toUpperCase() + timeWord.slice(1);
+  const cats = slots.map((s) => String(s?.category ?? '').toUpperCase());
+  const has = (c: string) => cats.includes(c);
+
+  const parts: string[] = [];
+  if (has('ARCADE') || has('BOWLING') || has('ESCAPE_ROOM') || has('SPORTS')) {
+    const activeWords: string[] = [];
+    if (has('BOWLING')) activeWords.push('bowling');
+    if (has('ARCADE')) activeWords.push('arcade games');
+    if (has('ESCAPE_ROOM')) activeWords.push('an escape challenge');
+    if (has('SPORTS')) activeWords.push('active sports');
+    parts.push(activeWords.slice(0, 2).join(' and '));
+  }
+  if (has('POTTERY') || has('WORKSHOP') || has('PAINTING') || has('ART_GALLERY') || has('MUSEUM')) {
+    parts.push(has('MUSEUM') || has('ART_GALLERY') ? 'art and culture' : 'a creative workshop');
+  }
+  if (has('COMEDY') || has('LIVE_MUSIC')) {
+    parts.push(has('COMEDY') ? 'live comedy' : 'live music');
+  }
+  if (has('MOVIE')) parts.push('a movie');
+  if (has('PARK')) parts.push('scenic walks');
+  if (has('CAFE')) parts.push(hour >= 17 ? 'coffee' : 'a relaxed cafe stop');
+  if (has('RESTAURANT')) parts.push(hour >= 18 ? 'dinner' : hour >= 12 ? 'a sit-down meal' : 'breakfast');
+  if (has('DESSERT')) parts.push('dessert');
+  if (parts.length === 0 && has('MALL')) parts.push('a local hangout');
+
+  const uniqueParts = Array.from(new Set(parts));
+  const summary =
+    uniqueParts.length === 0
+      ? 'handpicked local stops'
+      : uniqueParts.length === 1
+        ? uniqueParts[0]
+        : `${uniqueParts.slice(0, -1).join(', ')} and ${uniqueParts[uniqueParts.length - 1]}`;
+
+  const styleLead =
+    budgetTier === 'BUDGET_FRIENDLY'
+      ? `Pocket-friendly ${timeWord}`
+      : budgetTier === 'TRAVEL_FRIENDLY'
+        ? `Easy-commute ${timeWord}`
+        : budgetTier === 'EXPERIENCE_FIRST'
+          ? `Curated ${timeWord}`
+          : timeCap;
+
+  return `${styleLead} route combining ${summary} in ${zoneName}.`;
+}
+
 function addMinutesToTimeString(timeStr: string, minutesToAdd: number): string {
   let hour = 11;
   let min = 0;
   let isPm = false;
-  
+
   const match24 = timeStr.match(/^(\d{1,2}):(\d{2})$/);
   if (match24) {
     hour = parseInt(match24[1]);
@@ -2835,10 +2864,10 @@ async function resolveZoneFallbacks(zoneName: string, zoneLat: number, zoneLng: 
       const res = await hangoutApi<any>('/internal/places/zone-fallbacks');
       allFallbacks = res?.success && Array.isArray(res.data)
         ? res.data.map((r: any) => ({
-            ...r,
-            zoneName: r.zoneName ?? r.zone_name,
-            estimatedCostPerHead: r.estimatedCostPerHead ?? r.estimated_cost_per_head,
-          }))
+          ...r,
+          zoneName: r.zoneName ?? r.zone_name,
+          estimatedCostPerHead: r.estimatedCostPerHead ?? r.estimated_cost_per_head,
+        }))
         : [];
     } catch (err: any) {
       console.warn('[PLANNER] worker zone-fallbacks failed:', err?.message ?? err);
@@ -3027,14 +3056,14 @@ function scorePlaceCandidateRefactored(
     budgetMatch = Math.max(0.0, 1.0 - (place.estimatedCostPerHead - zoneLowestBudget) / 1000);
   }
 
-  const ratingValue = place.rating == null ? null : Number(place.rating);
-  const ratingScore = ratingValue === null
-    ? 0.5
-    : Math.min(1.0, Math.max(0.0, ratingValue / 5.0));
+  const ratingValue = place.rating == null || Number(place.rating) <= 0 ? null : Number(place.rating);
   const reviewCount = Math.max(0, Number(place.reviewCount ?? 0));
+  const ratingScore = ratingValue === null || reviewCount === 0
+    ? 0.34
+    : Math.min(1.0, Math.max(0.0, ratingValue / 5.0));
   const reviewConfidence = reviewCount > 0
     ? Math.min(1.0, Math.log10(reviewCount + 1) / 4.0)
-    : 0.25;
+    : 0.04;
   const sourcedQuality = ratingScore * (0.65 + 0.35 * reviewConfidence);
   let popularity = sourcedQuality;
   if (metrics && metrics.timesGenerated > 0) {
@@ -3102,12 +3131,12 @@ function scorePlaceCandidateRefactored(
 
   // Adjust weights: 30% Group Type Suitability, 25% Category Match, 20% Budget Match, 15% Popularity/Uniqueness, 8% Travel, 2% Freshness
   let score = 0.30 * suitabilityScore +
-              0.25 * categoryMatch +
-              0.20 * budgetMatch +
-              0.15 * popularityComponent +
-              0.08 * travelFairness +
-              0.02 * freshness;
-  
+    0.25 * categoryMatch +
+    0.20 * budgetMatch +
+    0.15 * popularityComponent +
+    0.08 * travelFairness +
+    0.02 * freshness;
+
   // Apply direct penalty to chain places to prioritize local favorites
   if (isChain) {
     score = score - 0.35;
@@ -3356,19 +3385,19 @@ function validatePlanCandidate(
   }
 
   if (!disabled.has('REQUIRED_PREFERENCE')
-      && !planHasRequiredPreferences(plan, ctx.requiredPreferences)) {
+    && !planHasRequiredPreferences(plan, ctx.requiredPreferences)) {
     violations.push('REQUIRED_PREFERENCE');
   }
   if (!disabled.has('OPENING_HOURS')
-      && !planOpeningHoursOk(plan, ctx.outingHour)) {
+    && !planOpeningHoursOk(plan, ctx.outingHour)) {
     violations.push('OPENING_HOURS');
   }
   if (!disabled.has('ARCHETYPE_CONTRACT')
-      && !planSatisfiesMustInclude(plan)) {
+    && !planSatisfiesMustInclude(plan)) {
     violations.push('ARCHETYPE_CONTRACT');
   }
   if (!disabled.has('MEAL_CHRONOLOGY')
-      && !planMealChronologyOk(plan, ctx.outingHour)) {
+    && !planMealChronologyOk(plan, ctx.outingHour)) {
     violations.push('MEAL_CHRONOLOGY');
   }
   if (!disabled.has('DOUBLE_DESSERT') && planDoubleDessert(plan)) {
@@ -3663,8 +3692,39 @@ function experienceDistance(a: any, b: any): number {
  * representative from each cluster, then greedy-select `count` most-distinct
  * representatives. Falls back to plain top-score if clustering yields <count.
  */
-function clusterAndPickRepresentatives(candidates: any[], count = 2, seed?: number): any[] {
+function clusterAndPickRepresentatives(
+  candidates: any[],
+  count = 2,
+  seed?: number,
+  requiredVenueId?: string
+): any[] {
   if (candidates.length === 0) return [];
+
+  const getNonRequiredVenueKeys = (plan: any) => {
+    const ids = new Set<string>();
+    const brands = new Set<string>();
+    for (const s of plan?.slots ?? []) {
+      const id = String(s?.venueId ?? s?.experienceId ?? '');
+      if (id && id !== requiredVenueId) ids.add(id);
+      if (id !== requiredVenueId && s?.name) {
+        brands.add(venueBrandKey(s.name, s.address));
+      }
+    }
+    return { ids, brands };
+  };
+
+  const countShared = (
+    cand: any,
+    usedVenueIds: Set<string>,
+    usedBrands: Set<string>
+  ): { sharedVenues: number; sharedBrands: number } => {
+    const { ids, brands } = getNonRequiredVenueKeys(cand);
+    let sharedVenues = 0;
+    let sharedBrands = 0;
+    for (const id of ids) if (usedVenueIds.has(id)) sharedVenues++;
+    for (const b of brands) if (usedBrands.has(b)) sharedBrands++;
+    return { sharedVenues, sharedBrands };
+  };
 
   const clusters = new Map<string, any[]>();
   for (const c of candidates) {
@@ -3673,49 +3733,90 @@ function clusterAndPickRepresentatives(candidates: any[], count = 2, seed?: numb
     clusters.get(sig)!.push(c);
   }
 
-  const representatives = Array.from(clusters.values()).map(members => {
-    members.sort((a, b) => (b.planLevelScore ?? 0) - (a.planLevelScore ?? 0));
-    return members[0];
-  });
-  representatives.sort((a, b) => (b.planLevelScore ?? 0) - (a.planLevelScore ?? 0));
+  const clusterGroups = Array.from(clusters.values())
+    .map((members) => [...members].sort((a, b) => (b.planLevelScore ?? 0) - (a.planLevelScore ?? 0)))
+    .sort((a, b) => ((b[0]?.planLevelScore ?? 0) - (a[0]?.planLevelScore ?? 0)));
 
-  if (representatives.length <= count) {
-    // Not enough distinct clusters — pad from the next-best non-picked
-    // candidates so we always return `count` plans.
-    const picked = [...representatives];
-    const seen = new Set(picked);
-    for (const c of [...candidates].sort((a, b) => (b.planLevelScore ?? 0) - (a.planLevelScore ?? 0))) {
-      if (picked.length >= count) break;
-      if (seen.has(c)) continue;
-      picked.push(c);
-    }
-    return picked.slice(0, count);
+  const picked: any[] = [];
+  const usedVenueIds = new Set<string>();
+  const usedBrands = new Set<string>();
+  const usedTiers = new Set<string>();
+
+  const recordPicked = (plan: any) => {
+    picked.push(plan);
+    const { ids, brands } = getNonRequiredVenueKeys(plan);
+    ids.forEach((id) => usedVenueIds.add(id));
+    brands.forEach((b) => usedBrands.add(b));
+    if (plan?.budgetTier) usedTiers.add(String(plan.budgetTier));
+  };
+
+  const startClusterIdx = seed !== undefined && clusterGroups.length > 0
+    ? Math.abs(seed) % Math.min(3, clusterGroups.length)
+    : 0;
+  if (clusterGroups[startClusterIdx]?.[0]) {
+    recordPicked(clusterGroups[startClusterIdx][0]);
   }
+  const remainingGroups = clusterGroups.filter((_, idx) => idx !== startClusterIdx);
 
-  // Greedy: seed with representative, then repeatedly pick the
-  // representative that MAXIMISES minimum experience-distance to the picked
-  // set. This is "farthest-point sampling" applied to the itinerary space.
-  // When seed is provided, rotate starting pick among top candidates so re-rolls produce a fresh mix.
-  const startIdx = seed !== undefined ? Math.abs(seed) % Math.min(3, representatives.length) : 0;
-  const picked: any[] = [representatives[startIdx]];
-  const remaining = representatives.filter((_, idx) => idx !== startIdx);
-  while (picked.length < count && remaining.length > 0) {
-    let bestIdx = 0;
-    let bestScore = -Infinity;
-    for (let i = 0; i < remaining.length; i++) {
-      const cand = remaining[i];
-      const minDist = Math.min(...picked.map(p => experienceDistance(cand, p)));
-      // Break ties on the plan's own score (memorable > minimal).
-      const composite = minDist + 0.15 * (cand.planLevelScore ?? 0);
-      if (composite > bestScore) {
-        bestScore = composite;
-        bestIdx = i;
+  while (picked.length < count && remainingGroups.length > 0) {
+    let bestGroupIdx = 0;
+    let bestMember = remainingGroups[0][0];
+    let bestComposite = -Infinity;
+
+    for (let gIdx = 0; gIdx < remainingGroups.length; gIdx++) {
+      const group = remainingGroups[gIdx];
+      const inspectLimit = Math.min(6, group.length);
+      for (let mIdx = 0; mIdx < inspectLimit; mIdx++) {
+        const cand = group[mIdx];
+        const minDist = Math.min(...picked.map((p) => experienceDistance(cand, p)));
+        const { sharedVenues, sharedBrands } = countShared(cand, usedVenueIds, usedBrands);
+        const tier = cand?.budgetTier ? String(cand.budgetTier) : '';
+        const tierBonus = tier ? (usedTiers.has(tier) ? -0.55 : 0.45) : 0;
+        const overlapPenalty = sharedVenues * 2.5 + sharedBrands * 1.4;
+        const composite = minDist + 0.15 * (cand.planLevelScore ?? 0) + tierBonus - overlapPenalty;
+        if (composite > bestComposite) {
+          bestComposite = composite;
+          bestGroupIdx = gIdx;
+          bestMember = cand;
+        }
       }
     }
-    picked.push(remaining[bestIdx]);
-    remaining.splice(bestIdx, 1);
+
+    recordPicked(bestMember);
+    remainingGroups.splice(bestGroupIdx, 1);
   }
-  return picked;
+
+  if (picked.length < count) {
+    const pickedSet = new Set(picked);
+    const pool = [...candidates].sort((a, b) => (b.planLevelScore ?? 0) - (a.planLevelScore ?? 0));
+    for (const c of pool) {
+      if (picked.length >= count) break;
+      if (pickedSet.has(c)) continue;
+      const { sharedVenues, sharedBrands } = countShared(c, usedVenueIds, usedBrands);
+      const tierOk = !c.budgetTier || !usedTiers.has(String(c.budgetTier));
+      if (sharedVenues === 0 && sharedBrands === 0 && tierOk) {
+        recordPicked(c);
+        pickedSet.add(c);
+      }
+    }
+    for (const c of pool) {
+      if (picked.length >= count) break;
+      if (pickedSet.has(c)) continue;
+      const { sharedVenues, sharedBrands } = countShared(c, usedVenueIds, usedBrands);
+      if (sharedVenues === 0 && sharedBrands === 0) {
+        recordPicked(c);
+        pickedSet.add(c);
+      }
+    }
+    for (const c of pool) {
+      if (picked.length >= count) break;
+      if (pickedSet.has(c)) continue;
+      recordPicked(c);
+      pickedSet.add(c);
+    }
+  }
+
+  return picked.slice(0, count);
 }
 
 /**
@@ -3911,9 +4012,10 @@ export async function executePlanningEngineForEval(
   groupData: any, presentMembers: any[], budgetSummary: any,
   presentLocations: any[], preferredCategories: string[], vibes: string[],
   historyEntries: any[], lowestBudget: number, options: string[] = [],
-  planningArea?: PlanningArea, requiredVenueId?: string, seed?: number
+  planningArea?: PlanningArea, requiredVenueId?: string, seed?: number,
+  previouslyUsedVenueIds?: Set<string>
 ): Promise<any[]> {
-  return executePlanningEngine(groupData, presentMembers, budgetSummary, presentLocations, preferredCategories, vibes, historyEntries, lowestBudget, options, planningArea, requiredVenueId, seed);
+  return executePlanningEngine(groupData, presentMembers, budgetSummary, presentLocations, preferredCategories, vibes, historyEntries, lowestBudget, options, planningArea, requiredVenueId, seed, previouslyUsedVenueIds);
 }
 
 /**
@@ -3937,7 +4039,8 @@ async function executePlanningEngine(
   options: string[] = [],
   planningArea?: PlanningArea,
   requiredVenueId?: string,
-  seed?: number
+  seed?: number,
+  previouslyUsedVenueIds?: Set<string>
 ): Promise<any[]> {
   groupData = {
     ...groupData,
@@ -3960,50 +4063,57 @@ async function executePlanningEngine(
       isPlanningArea: true,
     }];
   } else {
-  const allCandidateZones = selectCandidateZones(memberCoords);
+    const allCandidateZones = selectCandidateZones(memberCoords, groupData.outingTime);
 
-  // Randomly sample 4 zones from the larger pool (20) ensuring they are not clustered.
-  const shuffledAllZones = [...allCandidateZones];
-  for (let i = shuffledAllZones.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffledAllZones[i], shuffledAllZones[j]] = [shuffledAllZones[j], shuffledAllZones[i]];
-  }
-
-  // Transit-connectivity-aware fair ranking. selectCandidateZones returns
-  // zones ordered by travel-fairness penalty (lower idx = fairer). On top of
-  // that we compute an EXPLICIT connectivity score from the underlying transit
-  // graph: which lines the zone sits on (Western / Central / Harbour), its
-  // walk-distance to the nearest station, and its rickshaw-reachability from
-  // adjacent zones under the ₹26 base-fare + ₹17/km taxi rate. No hardcoded
-  // "Bandra + 8" bonuses — a zone that's genuinely well-connected will beat a
-  // less-connected zone even if the latter is a slightly better midpoint.
-  const zoneRank = new Map<string, number>();
-  shuffledAllZones.forEach((z, idx) => {
-    const fairnessBonus = Math.max(0, shuffledAllZones.length - idx);
-    const connectivity = computeTransitConnectivity(z.name);
-    const jitter = Math.random() * 1.5;
-    zoneRank.set(z.name, fairnessBonus + connectivity + jitter);
-  });
-  shuffledAllZones.sort((a, b) => (zoneRank.get(b.name) ?? 0) - (zoneRank.get(a.name) ?? 0));
-
-  const minSpacings = [4.0, 3.5, 3.0, 2.5];
-  for (const spacing of minSpacings) {
-    candidateZones = [];
-    for (const zone of shuffledAllZones) {
-      if (candidateZones.length >= 4) break;
-      const tooClose = candidateZones.some(cz => getHaversineDistance({ lat: cz.lat, lng: cz.lng }, { lat: zone.lat, lng: zone.lng }) < spacing);
-      if (!tooClose) {
-        candidateZones.push(zone);
-      }
+    // Preserve Mumbai travel-time fairness ordering BEFORE applying connectivity & controlled jitter.
+    // Excludes skewed endpoint zones (e.g. Virar + Seawoods should never land on Seawoods/Sanpada or Dahisar).
+    const maxTimesByZone = new Map<string, number>();
+    const spreadsByZone = new Map<string, number>();
+    let minMaxMemberTime = Infinity;
+    for (const z of allCandidateZones) {
+      const times = memberCoords.map((c) => calculateMumbaiTravelBreakdown(c, z, groupData.outingTime).totalTime);
+      const maxT = times.length > 0 ? Math.max(...times) : 0;
+      const minT = times.length > 0 ? Math.min(...times) : 0;
+      maxTimesByZone.set(z.name, maxT);
+      spreadsByZone.set(z.name, maxT - minT);
+      if (maxT < minMaxMemberTime) minMaxMemberTime = maxT;
     }
-    if (candidateZones.length >= 4) break;
-  }
 
-  // Absolute fallback: if we still couldn't find 4 spaced-out zones, take the first 4 shuffled zones
-  if (candidateZones.length < 4) {
-    candidateZones.length = 0;
-    candidateZones.push(...shuffledAllZones.slice(0, 4));
-  }
+    const fairPool = allCandidateZones.filter((z) => {
+      const maxT = maxTimesByZone.get(z.name) ?? 0;
+      const spread = spreadsByZone.get(z.name) ?? 0;
+      return maxT <= Math.max(28, minMaxMemberTime * 1.25) && (memberCoords.length < 2 || spread <= Math.max(20, minMaxMemberTime * 0.55));
+    });
+    const workingZones = fairPool.length >= 4 ? [...fairPool] : [...allCandidateZones.slice(0, 8)];
+
+    // Deterministic/regenerable jitter weighted AFTER unshuffled fairness rank
+    const jitterScale = seed !== undefined ? 4.5 : 1.5;
+    const zoneRank = new Map<string, number>();
+    workingZones.forEach((z, fairIdx) => {
+      const fairnessBonus = Math.max(0, workingZones.length - fairIdx) * 1.45;
+      const connectivity = computeTransitConnectivity(z.name);
+      const jitter = Math.random() * jitterScale;
+      zoneRank.set(z.name, fairnessBonus + connectivity + jitter);
+    });
+  workingZones.sort((a, b) => (zoneRank.get(b.name) ?? 0) - (zoneRank.get(a.name) ?? 0));
+
+    const minSpacings = [4.0, 3.5, 3.0, 2.5];
+    for (const spacing of minSpacings) {
+      candidateZones = [];
+      for (const zone of workingZones) {
+        if (candidateZones.length >= 4) break;
+        const tooClose = candidateZones.some(cz => getHaversineDistance({ lat: cz.lat, lng: cz.lng }, { lat: zone.lat, lng: zone.lng }) < spacing);
+        if (!tooClose) {
+          candidateZones.push(zone);
+        }
+      }
+      if (candidateZones.length >= 4) break;
+    }
+
+    if (candidateZones.length < 4) {
+      candidateZones.length = 0;
+      candidateZones.push(...workingZones.slice(0, 4));
+    }
   } // end multi-zone selection (skipped when planningArea is set)
 
   const avgLat = memberCoords.reduce((sum, c) => sum + c.lat, 0) / memberCoords.length;
@@ -4048,58 +4158,58 @@ async function executePlanningEngine(
   // Hoist active experiences read IN PARALLEL with per-zone venue queries to save a full RTT.
   const experiencesPromise: Promise<any[]> = isHangoutApiConfigured()
     ? hangoutApi<any>('/internal/places/experiences')
-        .then((res) =>
-          res?.success && Array.isArray(res.data)
-            ? res.data
-                .map((r: any) => ({
-                  ...r,
-                  ticketPrice: r.ticketPrice ?? r.ticket_price ?? 0,
-                  sourceUrl: r.sourceUrl ?? r.source_url,
-                  imageUrl: r.imageUrl ?? r.image_url,
-                  popularityScore: r.popularityScore ?? r.popularity_score,
-                  isActive: r.isActive ?? r.is_active,
-                  startDate: r.startDate ?? r.start_date,
-                  endDate: r.endDate ?? r.end_date,
-                  firstSeen: r.firstSeen ?? r.first_seen,
-                  updatedAt: r.updatedAt ?? r.updated_at,
-                  featuredId: r.featuredId ?? null,
-                }))
-                .filter((r: any) => r.city === 'Mumbai' && (r.isActive === 1 || r.isActive === true))
-            : []
-        )
-        .catch((err: any) => {
-          console.warn('[PLANNER] worker experiences read failed:', err?.message ?? err);
-          return [];
-        })
+      .then((res) =>
+        res?.success && Array.isArray(res.data)
+          ? res.data
+            .map((r: any) => ({
+              ...r,
+              ticketPrice: r.ticketPrice ?? r.ticket_price ?? 0,
+              sourceUrl: r.sourceUrl ?? r.source_url,
+              imageUrl: r.imageUrl ?? r.image_url,
+              popularityScore: r.popularityScore ?? r.popularity_score,
+              isActive: r.isActive ?? r.is_active,
+              startDate: r.startDate ?? r.start_date,
+              endDate: r.endDate ?? r.end_date,
+              firstSeen: r.firstSeen ?? r.first_seen,
+              updatedAt: r.updatedAt ?? r.updated_at,
+              featuredId: r.featuredId ?? null,
+            }))
+            .filter((r: any) => r.city === 'Mumbai' && (r.isActive === 1 || r.isActive === true))
+          : []
+      )
+      .catch((err: any) => {
+        console.warn('[PLANNER] worker experiences read failed:', err?.message ?? err);
+        return [];
+      })
     : db
-        .select({
-          id: experiences.id,
-          title: experiences.title,
-          description: experiences.description,
-          category: experiences.category,
-          city: experiences.city,
-          latitude: experiences.latitude,
-          longitude: experiences.longitude,
-          startDate: experiences.startDate,
-          endDate: experiences.endDate,
-          ticketPrice: experiences.ticketPrice,
-          capacity: experiences.capacity,
-          source: experiences.source,
-          sourceUrl: experiences.sourceUrl,
-          imageUrl: experiences.imageUrl,
-          rating: experiences.rating,
-          popularityScore: experiences.popularityScore,
-          isRecurring: experiences.isRecurring,
-          isActive: experiences.isActive,
-          trendingScore: experiences.trendingScore,
-          firstSeen: experiences.firstSeen,
-          createdAt: experiences.createdAt,
-          updatedAt: experiences.updatedAt,
-          featuredId: featuredExperiences.id,
-        })
-        .from(experiences)
-        .leftJoin(featuredExperiences, eq(featuredExperiences.experienceId, experiences.id))
-        .where(and(eq(experiences.city, 'Mumbai'), eq(experiences.isActive, 1)));
+      .select({
+        id: experiences.id,
+        title: experiences.title,
+        description: experiences.description,
+        category: experiences.category,
+        city: experiences.city,
+        latitude: experiences.latitude,
+        longitude: experiences.longitude,
+        startDate: experiences.startDate,
+        endDate: experiences.endDate,
+        ticketPrice: experiences.ticketPrice,
+        capacity: experiences.capacity,
+        source: experiences.source,
+        sourceUrl: experiences.sourceUrl,
+        imageUrl: experiences.imageUrl,
+        rating: experiences.rating,
+        popularityScore: experiences.popularityScore,
+        isRecurring: experiences.isRecurring,
+        isActive: experiences.isActive,
+        trendingScore: experiences.trendingScore,
+        firstSeen: experiences.firstSeen,
+        createdAt: experiences.createdAt,
+        updatedAt: experiences.updatedAt,
+        featuredId: featuredExperiences.id,
+      })
+      .from(experiences)
+      .leftJoin(featuredExperiences, eq(featuredExperiences.experienceId, experiences.id))
+      .where(and(eq(experiences.city, 'Mumbai'), eq(experiences.isActive, 1)));
 
   const zoneCandidatesPromises = candidateZones.map(async (zone) => {
     const memberAvailableBudgets = presentMembers.map(m => {
@@ -4220,7 +4330,8 @@ async function executePlanningEngine(
         return;
       }
 
-      if (!isHangoutWorthyCandidate({
+      const isRequired = Boolean(requiredVenueId && p.id === requiredVenueId);
+      if (!isRequired && !isHangoutWorthyCandidate({
         name: p.name,
         category: p.category,
         rating: p.rating,
@@ -4231,12 +4342,24 @@ async function executePlanningEngine(
         return;
       }
 
+      const COMMERCIAL_REVIEW_GATED_CATS = new Set([
+        'CAFE', 'RESTAURANT', 'DESSERT', 'ARCADE', 'BOWLING',
+        'ESCAPE_ROOM', 'MALL', 'MOVIE', 'SPORTS',
+      ]);
+      const revCount = Number(p.reviewCount ?? 0);
+      const hasMissingCommercialReviews =
+        !isRequired &&
+        revCount === 0 &&
+        COMMERCIAL_REVIEW_GATED_CATS.has(normalizedCategory);
+
       // Check if it passes strict quality or relaxed quality
-      const passedQuality = !(p.rating && p.rating > 0 && (p.reviewCount ?? 0) > 0 && (p.rating < 4.0 || (p.reviewCount ?? 0) < 20));
-      const passedRelaxedQuality = !(p.rating && p.rating > 0 && (p.reviewCount ?? 0) > 0 && (p.rating < 3.8 || (p.reviewCount ?? 0) < 5));
+      const passedQuality =
+        !hasMissingCommercialReviews &&
+        !(p.rating && p.rating > 0 && revCount > 0 && (p.rating < 4.0 || revCount < 20));
+      const passedRelaxedQuality = !(p.rating && p.rating > 0 && revCount > 0 && (p.rating < 3.8 || revCount < 5));
 
       if (!passedQuality && !passedRelaxedQuality) {
-        logRejection(p.name, `Low quality (rating=${p.rating}, reviews=${p.reviewCount ?? 0})`);
+        logRejection(p.name, `Low quality (rating=${p.rating}, reviews=${revCount})`);
         return;
       }
 
@@ -4302,7 +4425,7 @@ async function executePlanningEngine(
         timesViewed: p.timesViewed ?? 0,
         timesVoted: p.timesVoted ?? 0,
         timesWon: p.timesWon ?? 0,
-        
+
         // Joined placeScores metrics
         popularity: p.popularity ?? 0.5,
         budgetFriendliness: p.budgetFriendliness ?? 0.5,
@@ -4411,7 +4534,7 @@ async function executePlanningEngine(
         isHidden: 0,
         boostFactor: 1.0,
         firstSeen: e.firstSeen,
-        
+
         // Curated experiences are naturally very suitable for date/family outings, so default to 0.8
         popularity: e.popularityScore ?? 0.8,
         budgetFriendliness: 0.7,
@@ -4458,21 +4581,21 @@ async function executePlanningEngine(
             strictCandidates.push(...fetched
               .filter(f => matchesZone(f))
               .map(f => ({
-              ...f,
-              isStrictlyInZone: true,
-              venueZone: zone.name,
-              popularity: 0.5,
-              budgetFriendliness: 0.5,
-              conversation: 0.5,
-              groupSuitability: 0.5,
-              dateSuitability: 0.5,
-              friendsSuitability: 0.5,
-              familySuitability: 0.5,
-              weatherSuitability: 0.5,
-              uniqueness: 0.5,
-              experienceScore: 0.5,
-              overallScore: 0.5
-            })));
+                ...f,
+                isStrictlyInZone: true,
+                venueZone: zone.name,
+                popularity: 0.5,
+                budgetFriendliness: 0.5,
+                conversation: 0.5,
+                groupSuitability: 0.5,
+                dateSuitability: 0.5,
+                friendsSuitability: 0.5,
+                familySuitability: 0.5,
+                weatherSuitability: 0.5,
+                uniqueness: 0.5,
+                experienceScore: 0.5,
+                overallScore: 0.5
+              })));
           }
         } catch (reactiveErr) {
           console.warn('[PLANNER] Reactive fetch failed:', reactiveErr);
@@ -4704,19 +4827,29 @@ async function executePlanningEngine(
     // so the downstream clustering step can select 2 truly-distinct
     // representatives instead of picking one-best-per-archetype. This is the
     // "avoid local optima via clustering" pattern.
+    // Round-robin interleave budget tiers so all 4 tiers (TRAVEL_FRIENDLY, BUDGET_FRIENDLY,
+    // BALANCED, EXPERIENCE_FIRST) get fair venue coverage before exhaustion.
     const CANDIDATE_TARGET = 40;
     const combos: Array<{ templateIdx: number; zoneIdx: number; tierIdx: number }> = [];
     for (let t = 0; t < pickedTemplates.length; t++) {
-      for (let z = 0; z < shuffledZones.length; z++) {
-        for (let b = 0; b < tiers.length; b++) {
-          combos.push({ templateIdx: t, zoneIdx: z, tierIdx: b });
+      for (let b = 0; b < tiers.length; b++) {
+        for (let z = 0; z < shuffledZones.length; z++) {
+          combos.push({ templateIdx: (t + b) % pickedTemplates.length, zoneIdx: z, tierIdx: b });
         }
       }
     }
-    // Shuffle combos so we don't burn all our budget on template[0].
-    for (let idx = combos.length - 1; idx > 0; idx--) {
-      const j = Math.floor(Math.random() * (idx + 1));
-      [combos[idx], combos[j]] = [combos[j], combos[idx]];
+    for (let start = 0; start < combos.length; start += tiers.length) {
+      const end = Math.min(combos.length, start + tiers.length);
+      for (let idx = end - 1; idx > start; idx--) {
+        const j = start + Math.floor(Math.random() * (idx - start + 1));
+        [combos[idx], combos[j]] = [combos[j], combos[idx]];
+      }
+    }
+    if (seed !== undefined && combos.length > 1) {
+      const shift = Math.abs(seed) % combos.length;
+      const rotated = [...combos.slice(shift), ...combos.slice(0, shift)];
+      combos.length = 0;
+      combos.push(...rotated);
     }
 
     for (let i = 0; i < Math.min(CANDIDATE_TARGET, combos.length); i++) {
@@ -4843,9 +4976,16 @@ async function executePlanningEngine(
           const ap = userPrefSet.has(a.category.toUpperCase()) ? 0 : 1;
           const bp = userPrefSet.has(b.category.toUpperCase()) ? 0 : 1;
           if (ap !== bp) return ap - bp; // prefs first
+          const prevA = previouslyUsedVenueIds?.has(String(a.id)) ? 1 : 0;
+          const prevB = previouslyUsedVenueIds?.has(String(b.id)) ? 1 : 0;
+          if (prevA !== prevB) return prevA - prevB; // fresh venues first on regenerate
+          const ar = (a.reviewCount ?? 0) > 0 ? 0 : 1;
+          const br = (b.reviewCount ?? 0) > 0 ? 0 : 1;
+          if (ar !== br) return ar - br; // reviewed venues first
           const au = selectedPlanCats.has(a.category.toUpperCase()) ? 1 : 0;
           const bu = selectedPlanCats.has(b.category.toUpperCase()) ? 1 : 0;
-          return au - bu;
+          if (au !== bu) return au - bu;
+          return (b.score ?? 0) - (a.score ?? 0);
         });
 
         // 1. Try to find a match of the preferred categories under budget constraint
@@ -4854,16 +4994,22 @@ async function executePlanningEngine(
         let selected: PlaceCandidate | null = null;
 
         if (budgetMatches.length > 0) {
-          const top3 = budgetMatches.slice(0, 3);
-          const rand = Math.random();
-          if (top3.length === 1) {
-            selected = top3[0];
-          } else if (top3.length === 2) {
-            selected = rand < 0.6 ? top3[0] : top3[1];
+          const poolSize = seed !== undefined ? Math.min(6, budgetMatches.length) : Math.min(3, budgetMatches.length);
+          const topPool = budgetMatches.slice(0, poolSize);
+          if (seed !== undefined && topPool.length > 1) {
+            const seedPickIdx = Math.abs(seed + i + plannedPlaces.length * 7 + Math.floor(Math.random() * poolSize)) % topPool.length;
+            selected = topPool[seedPickIdx];
           } else {
-            if (rand < 0.5) selected = top3[0];
-            else if (rand < 0.85) selected = top3[1];
-            else selected = top3[2];
+            const rand = Math.random();
+            if (topPool.length === 1) {
+              selected = topPool[0];
+            } else if (topPool.length === 2) {
+              selected = rand < 0.6 ? topPool[0] : topPool[1];
+            } else {
+              if (rand < 0.5) selected = topPool[0];
+              else if (rand < 0.85) selected = topPool[1];
+              else selected = topPool[2];
+            }
           }
         } else {
           // 2. Fallback check under budget: skip categories already used in this plan
@@ -4999,7 +5145,7 @@ async function executePlanningEngine(
       }
 
       const selectedPlaces = isTwoSlots ? [slot1Place, slot2Place] : [slot1Place, slot2Place, slot3Place!];
-      
+
       const slotsPromises = selectedPlaces.map(async (place, slotIdx) => {
         let finalImg = place.imageUrl || null;
         let finalLink = place.sourceUrl || null;
@@ -5014,9 +5160,10 @@ async function executePlanningEngine(
 
 
         const duration = getDurationForCategory(place.category);
-        let arrivalTime = groupData.outingTime || '11:00 AM';
+        const startClock = formatTime12h(groupData.outingTime || '11:00 AM');
+        let arrivalTime = startClock;
         if (slotIdx > 0) {
-          let prevTime = groupData.outingTime || '11:00 AM';
+          let prevTime = startClock;
           for (let i = 0; i < slotIdx; i++) {
             const prevPlace = selectedPlaces[i];
             const prevDuration = getDurationForCategory(prevPlace.category);
@@ -5036,7 +5183,7 @@ async function executePlanningEngine(
           arrivalTime,
           mealType: getMealTypeForSlot(place.category, arrivalTime),
           durationMinutes: duration,
-          travelToNextMinutes: slotIdx === 2 ? null : 15,
+          travelToNextMinutes: slotIdx === selectedPlaces.length - 1 ? null : 15,
           // Honest per-slot spend: mandatory + typical optional min. Matches
           // what the plan-total sums up to, and what a user would actually
           // spend if they order a normal meal / do the standard experience.
@@ -5069,9 +5216,17 @@ async function executePlanningEngine(
             groupData.outingTime
           );
 
+          const hopDistKm = Math.max(0.15, Math.round(getHaversineDistance({ lat: current.lat, lng: current.lng }, { lat: next.lat, lng: next.lng }) * 1.28 * 100) / 100);
+          const legMode = hop.trainTime > 0 ? 'TRAIN' : hop.autoTime > 0 ? 'AUTO' : 'WALK';
           current.travelToNextMinutes = hop.totalTime;
-          (current as any).travelToNextCost = Math.ceil(hop.totalCost / Math.min(3, presentMembers.length));
-          (current as any).travelToNextMode = hop.trainTime > 0 ? 'TRAIN' : hop.autoTime > 0 ? 'AUTO' : 'WALK';
+          (current as any).travelToNextDistanceKm = hopDistKm;
+          (current as any).travelToNextCost = legMode === 'WALK' ? 0 : Math.ceil(hop.totalCost / Math.min(3, presentMembers.length));
+          (current as any).travelToNextMode = legMode;
+          (current as any).travelToNextRouteSummary = legMode === 'WALK'
+            ? `Walk ${hopDistKm.toFixed(1)} km (~${hop.totalTime} min)`
+            : legMode === 'TRAIN'
+              ? `Auto + Local Train ${hopDistKm.toFixed(1)} km (~${hop.totalTime} min)`
+              : `Auto / Cab ${hopDistKm.toFixed(1)} km (~${hop.totalTime} min)`;
           (current as any).travelToNextBreakdown = {
             walkMin: hop.walkingTime,
             autoMin: hop.autoTime,
@@ -5089,7 +5244,7 @@ async function executePlanningEngine(
 
         presentLocations.forEach(loc => {
           const breakdown = calculateMumbaiTravelBreakdown({ lat: loc.lat, lng: loc.lng }, { lat: zoneObj.lat, lng: zoneObj.lng }, groupData.outingTime);
-          
+
           totalTimes.push(breakdown.totalTime);
           totalCosts.push(breakdown.totalCost);
 
@@ -5177,17 +5332,7 @@ async function executePlanningEngine(
           : 0;
 
         const planName = zoneObj.name;
-        let tagline = `A wonderful day out in ${zoneObj.name}.`;
-
-        if (planIndex === 1) {
-          tagline = `A pocket-friendly day out exploring scenic walks and cozy local spots in ${zoneObj.name}.`;
-        } else if (planIndex === 2) {
-          tagline = `Start with coffee, explore a local attraction, then end the day with a great meal in ${zoneObj.name}.`;
-        } else if (planIndex === 3) {
-          tagline = `An exciting day featuring bowling, arcades, and active entertainment in ${zoneObj.name}.`;
-        } else if (planIndex === 4) {
-          tagline = `Discover pottery classes, art galleries, and cultural experiences in ${zoneObj.name}.`;
-        }
+        const tagline = buildTruthfulTagline(zoneObj.name, slots, slots[0]?.arrivalTime || groupData.outingTime, budgetTier);
 
         const draftPlanForWhy = {
           longestTravelTime,
@@ -5289,8 +5434,106 @@ async function executePlanningEngine(
 
   // Cluster valid candidates and pick up to 4 distinct representatives directly.
   const representativeCount = 4;
-  const finalPlans = clusterAndPickRepresentatives(validCandidates, representativeCount, seed);
-  finalPlans.forEach((it, idx) => { it.planIndex = idx + 1; });
+  const finalPlans = clusterAndPickRepresentatives(validCandidates, representativeCount, seed, requiredVenueId);
+
+  // Assign honest, non-duplicate tier badges matched to each surviving plan's actual profile.
+  if (finalPlans.length >= 2) {
+    const remaining = new Set(finalPlans.map((_, i) => i));
+    const claimBest = (tier: string, scoreFn: (p: any) => number) => {
+      let bestIdx = -1;
+      let bestVal = -Infinity;
+      for (const idx of remaining) {
+        const val = scoreFn(finalPlans[idx]);
+        if (val > bestVal) {
+          bestVal = val;
+          bestIdx = idx;
+        }
+      }
+      if (bestIdx >= 0) {
+        finalPlans[bestIdx].budgetTier = tier;
+        remaining.delete(bestIdx);
+      }
+    };
+    claimBest('BUDGET_FRIENDLY', (p) => -(p.totalEstimatedCostPerHead ?? 0));
+    claimBest('TRAVEL_FRIENDLY', (p) => {
+      const dist = (p.slots ?? []).reduce((s: number, sl: any) => s + Number(sl.travelToNextDistanceKm ?? 0), 0);
+      return -(dist || (p.avgTotalTime ?? 0));
+    });
+    if (remaining.size > 0) {
+      claimBest('EXPERIENCE_FIRST', (p) => (p.experienceScore ?? 0) + (p.popularityScore ?? 0));
+    }
+    if (remaining.size > 0) {
+      claimBest('BALANCED', (p) => p.planLevelScore ?? p.score ?? 0);
+    }
+  }
+
+  finalPlans.forEach((it, idx) => {
+    it.planIndex = idx + 1;
+    it.tagline = buildTruthfulTagline(
+      it.name,
+      it.slots ?? [],
+      it.slots?.[0]?.arrivalTime || groupData?.outingTime,
+      it.budgetTier
+    );
+  });
+
+  // Enrich consecutive intra-zone legs for surviving plans via Ola Maps (graceful Mumbai fallback).
+  try {
+    const legSpecs: Array<{ planIdx: number; slotIdx: number; from: { lat: number; lng: number }; to: { lat: number; lng: number }; outingTime?: string }> = [];
+    finalPlans.forEach((plan: any, pIdx: number) => {
+      const slots = (plan.slots || []).slice().sort((a: any, b: any) => (a.order ?? a.slotOrder ?? 0) - (b.order ?? b.slotOrder ?? 0));
+      for (let sIdx = 0; sIdx < slots.length - 1; sIdx++) {
+        const cur = slots[sIdx];
+        const nxt = slots[sIdx + 1];
+        if (Number.isFinite(cur?.lat) && Number.isFinite(cur?.lng) && Number.isFinite(nxt?.lat) && Number.isFinite(nxt?.lng)) {
+          legSpecs.push({
+            planIdx: pIdx,
+            slotIdx: sIdx,
+            from: { lat: cur.lat, lng: cur.lng },
+            to: { lat: nxt.lat, lng: nxt.lng },
+            outingTime: cur.arrivalTime || groupData?.outingTime,
+          });
+        }
+      }
+    });
+    if (legSpecs.length > 0) {
+      const dirs = await getDirectionsForLegs(
+        legSpecs.map((spec) => ({
+          from: spec.from,
+          to: spec.to,
+          outingTime: spec.outingTime,
+          headcount: presentMembers.length,
+        }))
+      );
+      legSpecs.forEach((spec, i) => {
+        const dir = dirs[i];
+        const plan = finalPlans[spec.planIdx];
+        const slots = plan?.slots || [];
+        const cur = slots[spec.slotIdx];
+        const nxt = slots[spec.slotIdx + 1];
+        if (cur && dir) {
+          cur.travelToNextMinutes = dir.durationMinutes;
+          cur.travelToNextDistanceKm = dir.distanceKm;
+          cur.travelToNextCost = dir.estimatedCostPerHead;
+          cur.travelToNextMode = dir.mode;
+          cur.travelToNextRouteSummary = dir.routeSummary;
+          if (nxt && cur.arrivalTime) {
+            nxt.arrivalTime = addMinutesToTimeString(cur.arrivalTime, (cur.durationMinutes || 60) + dir.durationMinutes);
+            nxt.mealType = getMealTypeForSlot(nxt.category, nxt.arrivalTime);
+          }
+        }
+      });
+      finalPlans.forEach((plan: any) => {
+        const slots = plan?.slots || [];
+        plan.totalDurationMinutes = slots.reduce(
+          (sum: number, s: any, sIdx: number) => sum + Number(s?.durationMinutes ?? 0) + (sIdx < slots.length - 1 ? Number(s?.travelToNextMinutes ?? 0) : 0),
+          0
+        );
+      });
+    }
+  } catch (dirErr: any) {
+    console.warn('[PLANNER] Ola inter-stop enrichment skipped:', dirErr?.message ?? dirErr);
+  }
 
   console.log(`[PLANNER] candidates ${draftItineraries.length} → valid ${validCandidates.length} → clustered → returning ${finalPlans.length}`,
     finalPlans.map(p => ({
@@ -5393,7 +5636,7 @@ async function peekCacheInputs(
                 if (typeof act === 'string' && act.trim()) favSet.add(act.trim());
               }
             }
-          } catch {}
+          } catch { }
         }
         preferredCategories = Array.from(favSet);
       }
@@ -5410,7 +5653,7 @@ async function peekCacheInputs(
         const parsed = JSON.parse(groupData.vibes);
         if (Array.isArray(parsed)) vibes.push(...parsed);
       }
-    } catch {}
+    } catch { }
 
     return {
       clerkId: resolvedClerkId,
@@ -5454,7 +5697,7 @@ export const plannerService = {
     userId: string,
     groupId: string,
     options: string[] = [],
-    authContext?: { clerkId?: string; ip?: string; email?: string }
+    authContext?: { clerkId?: string; ip?: string; email?: string; forceRegenerate?: boolean }
   ): Promise<{ success: boolean; plans: PlanWithSlots[] }> {
     const { runWithPlannerContext, plannerLog, PLANNER_VERSION } = await import('../observability/plannerContext');
     const { checkRateLimit, rateLimitMessage } = await import('./rateLimit');
@@ -5502,10 +5745,10 @@ export const plannerService = {
           if (peeked) {
             cacheKey = computeCacheKey(peeked.cacheInputs);
 
-            // 3. Cache lookup. If we have a fresh hit, verify the plans still
-            //    exist in the DB — otherwise the row is stale. In D1 mode
-            //    read plans via the worker; locally hit the repository.
-            const hit = await lookupCache<PlanWithSlots[]>(cacheKey);
+            // 3. Cache lookup (skipped when admin explicitly requests Regenerate).
+            const hit = authContext?.forceRegenerate
+              ? { hit: false as const }
+              : await lookupCache<PlanWithSlots[]>(cacheKey);
             if (hit.hit) {
               const { isHangoutApiConfigured, hangoutApi } = await import('../cloudflare/hangoutApi');
               let persistedPlans: PlanWithSlots[] = [];
@@ -5572,10 +5815,17 @@ export const plannerService = {
           ? { ...authContext, clerkId: peeked.clerkId }
           : authContext;
         const result = await runCoalesced({
-          key: coalescedKey,
+          key: authContext?.forceRegenerate ? `${coalescedKey}:${Date.now()}` : coalescedKey,
           operation: 'PLAN_GENERATE',
           subjectId: groupId,
-          fn: () => this._generatePlanUncached(userId, groupId, options, resolvedAuthContext, peeked?.prefetchedDetails),
+          fn: () => this._generatePlanUncached(
+            userId,
+            groupId,
+            options,
+            resolvedAuthContext,
+            peeked?.prefetchedDetails,
+            authContext?.forceRegenerate ? Date.now() : undefined
+          ),
           onCrossProcessCoalesce: async () => {
             if (!cacheKey) return null;
             const hit = await lookupCache<PlanWithSlots[]>(cacheKey);
@@ -5586,7 +5836,7 @@ export const plannerService = {
               try {
                 const res = await hangoutApi<any>(`/groups/${groupId}/plans?clerkId=${encodeURIComponent(peeked.clerkId)}`);
                 if (res?.success && Array.isArray(res.data)) persistedPlans = res.data;
-              } catch {}
+              } catch { }
             } else if (!isHangoutApiConfigured()) {
               persistedPlans = await planRepository.getPlansForGroup(groupId);
             }
@@ -5655,8 +5905,9 @@ export const plannerService = {
     userId: string,
     groupId: string,
     options: string[] = [],
-    authContext?: { clerkId?: string; ip?: string; email?: string },
-    prefetchedDetails?: any
+    authContext?: { clerkId?: string; ip?: string; email?: string; forceRegenerate?: boolean },
+    prefetchedDetails?: any,
+    seed?: number
   ): Promise<{ success: boolean; plans: PlanWithSlots[] }> {
     const { isHangoutApiConfigured, hangoutApi } = await import('../cloudflare/hangoutApi');
     if (isHangoutApiConfigured()) {
@@ -5745,7 +5996,7 @@ export const plannerService = {
               try {
                 const acts = JSON.parse(userRes.data.favoriteActivities);
                 if (Array.isArray(acts)) favoriteCategories.push(...acts);
-              } catch {}
+              } catch { }
             }
           }
         } catch (err) {
@@ -5762,7 +6013,7 @@ export const plannerService = {
             if (Array.isArray(memberVibes)) {
               memberVibes.forEach(v => aggregatedVibes.add(v));
             }
-          } catch (_e) {}
+          } catch (_e) { }
         }
       }
       const vibes = Array.from(aggregatedVibes);
@@ -5772,10 +6023,25 @@ export const plannerService = {
           if (Array.isArray(groupVibes)) {
             groupVibes.forEach(v => vibes.push(v));
           }
-        } catch (_e) {}
+        } catch (_e) { }
       }
 
       const lowestBudget = minBudget;
+
+      const previouslyUsedVenueIds = new Set<string>();
+      if (seed !== undefined) {
+        try {
+          const existingPlansRes = await hangoutApi<any>(`/groups/${groupId}/plans?clerkId=${encodeURIComponent(detailsData?.currentUser?.clerkId || authContext?.clerkId || '')}`);
+          if (existingPlansRes?.success && Array.isArray(existingPlansRes.data)) {
+            for (const ep of existingPlansRes.data) {
+              for (const s of ep?.slots || []) {
+                const vid = s?.venueId ?? s?.experienceId;
+                if (vid) previouslyUsedVenueIds.add(String(vid));
+              }
+            }
+          }
+        } catch { }
+      }
 
       let draftPlans: any[] = [];
       try {
@@ -5788,7 +6054,11 @@ export const plannerService = {
           vibes,
           [], // empty history
           lowestBudget,
-          options
+          options,
+          undefined,
+          undefined,
+          seed,
+          previouslyUsedVenueIds
         );
       } catch (engineErr) {
         console.error('[PLANNER] executePlanningEngine failed, falling back to hardcoded plans:', engineErr);
@@ -6067,7 +6337,7 @@ export const plannerService = {
     const budgetsList = await budgetRepository.getGroupBudgets(groupId);
     const presentBudgetsList = budgetsList.filter(b => presentUserIds.includes(b.userId));
     const presentBudgets = presentBudgetsList.map(b => b.maxBudget);
-    
+
     if (presentBudgets.length === 0) {
       presentBudgets.push(2000);
     }
@@ -6121,7 +6391,7 @@ export const plannerService = {
             if (Array.isArray(memberVibes)) {
               memberVibes.forEach(v => aggregatedVibes.add(v));
             }
-          } catch (_e) {}
+          } catch (_e) { }
         }
       }
       const vibes = Array.from(aggregatedVibes);
@@ -6131,13 +6401,26 @@ export const plannerService = {
           if (Array.isArray(groupVibes)) {
             groupVibes.forEach(v => vibes.push(v));
           }
-        } catch (_e) {}
+        } catch (_e) { }
       }
 
       const firstMemberId = presentMembers[0].userId;
       const historyEntries = await historyRepository.getHistoryForUser(firstMemberId);
 
       const lowestBudget = presentBudgetSummary.min;
+
+      const previouslyUsedVenueIds = new Set<string>();
+      if (seed !== undefined) {
+        try {
+          const existingPlans = await planRepository.getPlansForGroup(groupId);
+          for (const ep of existingPlans || []) {
+            for (const s of (ep as any)?.slots || []) {
+              const vid = s?.venueId ?? s?.experienceId;
+              if (vid) previouslyUsedVenueIds.add(String(vid));
+            }
+          }
+        } catch { }
+      }
 
       let draftPlans: any[] = [];
       try {
@@ -6150,7 +6433,11 @@ export const plannerService = {
           vibes,
           historyEntries,
           lowestBudget,
-          options
+          options,
+          undefined,
+          undefined,
+          seed,
+          previouslyUsedVenueIds
         );
       } catch (engineErr) {
         console.error('[PLANNER-LOCAL] executePlanningEngine failed, falling back to hardcoded plans:', engineErr);
@@ -6309,7 +6596,7 @@ export const plannerService = {
 
       // 12. Transactional Release: delete old plans, write new ones, set status to VOTING
       validateStatusTransition('GENERATING', 'VOTING');
-      
+
       await safeTransaction(async (tx: any) => {
         // Delete old member travel metrics first (project only id)
         const persistedPlans = await tx.select({ id: plans.id }).from(plans).where(eq(plans.groupId, groupId));
@@ -6343,7 +6630,7 @@ export const plannerService = {
         if (dbMemberTravels.length > 0) {
           await tx.insert(memberTravelMetrics).values(dbMemberTravels);
         }
-        
+
         await tx
           .update(groups)
           .set({

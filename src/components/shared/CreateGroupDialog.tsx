@@ -91,7 +91,7 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Bandra Crew, Date Night"
+              placeholder="e.g. Bandra Crew, Sunday Coffee"
               required
               disabled={isLoading}
               className="bg-black/60 border border-[#353534] text-white rounded-[4px] font-mono text-xs focus-visible:ring-[#DC143C] focus-visible:border-[#DC143C]"
@@ -111,11 +111,16 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
               className="flex h-10 w-full rounded-[4px] border border-[#353534] bg-black/60 px-3 py-2 text-xs text-white font-mono focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#DC143C] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <option value="FRIENDS">Friends</option>
-              <option value="DATE">Date Night</option>
+              <option value="DATE">Date (Coffee, Day, or Evening)</option>
               <option value="FAMILY">Family</option>
               <option value="WORK">Work / Colleagues</option>
               <option value="CUSTOM">Custom</option>
             </select>
+            {groupType === 'DATE' && (
+              <p className="text-[10px] text-neutral-400 font-sans pt-1">
+                Dates work any time of day — pick morning coffee, afternoon workshops, sunset walks, or dinner below.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -148,6 +153,28 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
                 <p className="text-[10px] text-red-500 font-mono">{errorFields.outingTime[0]}</p>
               )}
             </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { label: 'Morning · 9:30 AM', val: '09:30' },
+              { label: 'Afternoon · 12:30 PM', val: '12:30' },
+              { label: 'Sunset · 5:30 PM', val: '17:30' },
+              { label: 'Night · 8:30 PM', val: '20:30' },
+            ].map((slot) => (
+              <button
+                key={slot.val}
+                type="button"
+                onClick={() => setOutingTime(slot.val)}
+                className={`rounded-[4px] border px-2 py-1 font-mono text-[9px] transition cursor-pointer ${
+                  outingTime === slot.val
+                    ? 'border-[#DC143C] bg-[#DC143C]/15 text-white'
+                    : 'border-[#353534] bg-black/40 text-neutral-400 hover:text-white'
+                }`}
+              >
+                {slot.label}
+              </button>
+            ))}
           </div>
 
 

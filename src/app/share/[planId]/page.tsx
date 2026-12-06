@@ -2,6 +2,7 @@ import { getSharedPlanAction } from '@/actions/planner';
 import Link from 'next/link';
 import { MapPin, Clock, Coins } from 'lucide-react';
 import ShareButton from './ShareButton';
+import FinalizedItineraryMapPanel from '@/components/FinalizedItineraryMapPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,6 +55,10 @@ export default async function SharePlanPage({ params }: { params: Promise<{ plan
           </div>
         </div>
 
+        <div className="mb-6">
+          <FinalizedItineraryMapPanel slots={slots} meetupZone={plan.meetupZone || plan.name} />
+        </div>
+
         <div className="space-y-4">
           {slots.map((slot, i) => (
             <div key={slot.id || i} className="border border-stone-900 bg-stone-950/60 rounded-[12px] overflow-hidden">
@@ -65,14 +70,28 @@ export default async function SharePlanPage({ params }: { params: Promise<{ plan
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-[9px] uppercase tracking-widest text-neutral-500">{slot.arrivalTime} · {slot.category}</p>
-                    <p className="text-sm font-bold text-white uppercase tracking-wide">{slot.name}</p>
+                    <a
+                      href={slot.link || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${slot.name}, ${plan.meetupZone || 'Mumbai'}`)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-sm font-bold text-white uppercase tracking-wide hover:text-[#DC143C] hover:underline inline-block"
+                    >
+                      {slot.name}
+                    </a>
                   </div>
                   <span className="text-[11px] text-neutral-300 shrink-0">₹{slot.estimatedCostPerHead}</span>
                 </div>
                 {slot.note && <p className="text-[11px] text-neutral-400 font-sans leading-relaxed">{slot.note}</p>}
                 <div className="flex gap-3 text-[10px] text-neutral-500">
                   <span>{formatDuration(slot.durationMinutes)}</span>
-                  {slot.link && <a href={slot.link} target="_blank" rel="noreferrer" className="text-[#DC143C] uppercase tracking-widest">Directions</a>}
+                  <a
+                    href={slot.link || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${slot.name}, ${plan.meetupZone || 'Mumbai'}`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[#DC143C] uppercase tracking-widest hover:underline"
+                  >
+                    Open on Google
+                  </a>
                 </div>
               </div>
             </div>

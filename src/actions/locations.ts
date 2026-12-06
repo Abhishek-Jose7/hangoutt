@@ -19,7 +19,19 @@ export async function saveLocation(rawInput: unknown): ActionResponse<any> {
     let { lat, lng } = parsed.data;
     let resolvedLocationName = locationName;
 
-    if (resolvedLocationName && (lat === undefined || lat === null || lng === undefined || lng === null)) {
+    // Prevent default Dadar fallback coordinates (19.0178, 72.8478) from overriding typed locality names like "virar"
+    const isDadarDefault =
+      lat !== undefined &&
+      lat !== null &&
+      lng !== undefined &&
+      lng !== null &&
+      Math.abs(lat - 19.0178) < 0.0003 &&
+      Math.abs(lng - 72.8478) < 0.0003 &&
+      typeof resolvedLocationName === 'string' &&
+      resolvedLocationName.trim().length > 0 &&
+      !/dadar/i.test(resolvedLocationName);
+
+    if (resolvedLocationName && (lat === undefined || lat === null || lng === undefined || lng === null || isDadarDefault)) {
       const geocoded = await geocodeAddress(resolvedLocationName);
       lat = geocoded.lat;
       lng = geocoded.lng;

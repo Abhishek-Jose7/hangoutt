@@ -137,17 +137,21 @@ export default function LiveDayView({ planName, meetupZone, outingDate, slots }:
 
       {/* Current slot */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="bg-[#1c1b1b] border border-[#00E1AB]/20 rounded-[6px] p-4 space-y-2">
-          <span className="text-[9px] uppercase tracking-widest text-[#00E1AB] flex items-center gap-1">
+        <div className="bg-[#1c1b1b] border border-[#353534] rounded-[6px] p-4 space-y-2">
+          <span className="text-[9px] uppercase tracking-widest text-[#DC143C] flex items-center gap-1">
             <Radio className="h-3 w-3" /> {afterEnd ? 'Outing Complete' : beforeStart ? 'Starting Soon' : 'Right Now'}
           </span>
           {current ? (
             <>
-              <h4 className="text-sm font-bold text-white uppercase">{current.name}</h4>
+              <h4 className="text-sm font-bold text-white uppercase">
+                <a href={directionsUrl(current, meetupZone)} target="_blank" rel="noreferrer" className="hover:text-[#DC143C] hover:underline">
+                  {current.name}
+                </a>
+              </h4>
               <p className="text-[10px] text-neutral-400 uppercase tracking-widest">{current.category} · {current.arrivalTime}</p>
               <a href={directionsUrl(current, meetupZone)} target="_blank" rel="noreferrer"
                 className="inline-flex items-center gap-1.5 text-[10px] text-[#DC143C] uppercase tracking-widest mt-1">
-                <Navigation className="h-3 w-3" /> Directions
+                <Navigation className="h-3 w-3" /> Open on Google
               </a>
             </>
           ) : (
@@ -196,8 +200,8 @@ export default function LiveDayView({ planName, meetupZone, outingDate, slots }:
           const done = t.end != null && now >= t.end;
           const active = i === currentIdx;
           return (
-            <div key={i} className={`flex items-center gap-3 px-3 py-2 rounded-[4px] text-[11px] ${active ? 'bg-[#00E1AB]/10 border border-[#00E1AB]/20' : 'bg-transparent'}`}>
-              <span className={`h-2 w-2 rounded-full shrink-0 ${done ? 'bg-neutral-600' : active ? 'bg-[#00E1AB] animate-pulse' : 'bg-[#DC143C]/50'}`} />
+            <div key={i} className={`flex items-center gap-3 px-3 py-2 rounded-[4px] text-[11px] ${active ? 'bg-stone-800 border border-stone-700' : 'bg-transparent'}`}>
+              <span className={`h-2 w-2 rounded-full shrink-0 ${done ? 'bg-neutral-600' : active ? 'bg-[#DC143C]' : 'bg-stone-600'}`} />
               <span className="text-neutral-500 w-16 shrink-0"><Clock className="h-3 w-3 inline mr-1" />{t.slot.arrivalTime}</span>
               <span className={`uppercase tracking-wide ${done ? 'text-neutral-600 line-through' : 'text-white'}`}>{t.slot.name}</span>
               <span className="text-neutral-500 ml-auto">₹{t.slot.estimatedCostPerHead}</span>

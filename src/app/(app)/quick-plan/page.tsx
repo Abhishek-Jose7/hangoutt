@@ -7,23 +7,31 @@ import type { QuickPlanInput, QuickPlanMode } from '@/lib/services/quickPlan.ser
 import {
   Bookmark,
   CalendarDays,
+  CarFront,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Coins,
   Compass,
+  Footprints,
   Loader2,
   MapPin,
   Navigation,
   RefreshCw,
+  Route,
   SlidersHorizontal,
   Sparkles,
+  TrainFront,
   Users,
   WalletCards,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
+import ChosenRouteView, {
+  buildLegDirectionsUrl,
+  buildMultiStopDirectionsUrl,
+} from '@/components/quick-plan/ChosenRouteView';
 
 const MODES: Record<QuickPlanMode, { label: string; hint: string; placeholder: string }> = {
   AREA: { label: 'Neighbourhood', hint: 'Keep every stop in one local pocket.', placeholder: 'Bandra, Fort, Powai…' },
@@ -32,10 +40,26 @@ const MODES: Record<QuickPlanMode, { label: string; hint: string; placeholder: s
 };
 
 const VIBES = [
-  ['food', 'Good food'], ['date', 'Date night'], ['chill', 'Slow & easy'],
+  ['food', 'Good food'], ['date', 'Date'], ['chill', 'Slow & easy'],
   ['adventure', 'Something active'], ['creative', 'Make something'], ['culture', 'Art & culture'],
   ['comedy', 'Live comedy'], ['music', 'Live music'], ['nightlife', 'After dark'], ['outdoors', 'Outside'],
 ];
+
+function getVibeSuggestionHint(tags: string[], outingTime: string): string | null {
+  if (!tags.length && !outingTime) return null;
+  const hour = outingTime ? Number(outingTime.split(':')[0]) : 12;
+  const period = hour >= 20 ? 'late evening' : hour >= 17 ? 'sunset / evening' : hour >= 12 ? 'afternoon' : 'morning';
+  if (tags.includes('date')) {
+    if (hour < 12) return 'Morning date: prioritizing specialty coffee, lakeside gardens, and sunlit brunch spots.';
+    if (hour < 17) return 'Daytime date: pairing cozy cafes, art galleries or workshops, and dessert.';
+    if (hour < 20) return 'Sunset date: blending scenic walks, golden-hour cafes, and early dinner.';
+    return 'Evening date: dinner, ambient lounges, and late-night desserts.';
+  }
+  if (tags.includes('creative')) return `Creative ${period}: studio workshops, galleries, and nearby cafes.`;
+  if (tags.includes('adventure')) return `Active ${period}: arcades, bowling, escape rooms, and group eats.`;
+  if (tags.includes('chill')) return `Easy-paced ${period}: calm cafes, parks, and relaxed dessert stops.`;
+  return `Tailored for your ${period} schedule.`;
+}
 
 function getSlotImageUrl(slot: any): string {
   const url = slot.imageUrl;
@@ -87,6 +111,7 @@ export default function QuickPlanPage() {
   const [loading, setLoading] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [plans, setPlans] = useState<any[]>([]);
+  const [chosenPlan, setChosenPlan] = useState<any | null>(null);
   const [areaName, setAreaName] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
@@ -124,6 +149,7 @@ export default function QuickPlanPage() {
         return;
       }
       setPlans(result.data.plans || []);
+      setChosenPlan(null);
       setAreaName(result.data.planningArea?.name || location);
       setSavedIds(new Set());
       if (result.data.requiredVenueMatched === false) toast.info('Could not match that place exactly. Plans still use its neighbourhood.');
@@ -149,7 +175,7 @@ export default function QuickPlanPage() {
     }
   }
 
-  async function save(plan: any) {
+  async function save(plan: any, quiet = false) {
     if (savingId || savedIds.has(plan.id)) return;
     setSavingId(plan.id);
     // Optimistically mark saved immediately before server response arrives
@@ -165,7 +191,7 @@ export default function QuickPlanPage() {
         toast.error(result.error?.message || 'Could not save plan.');
         return;
       }
-      toast.success('Saved to history.');
+      toast.success(quiet ? 'Route locked and saved to History.' : 'Saved to history.');
     } catch {
       setSavedIds((current) => {
         const next = new Set(current);
@@ -176,6 +202,18 @@ export default function QuickPlanPage() {
     } finally {
       setSavingId(null);
     }
+  }
+
+  function chooseRoute(plan: any) {
+    setChosenPlan(plan);
+    if (!savedIds.has(plan.id)) {
+      void save(plan, true);
+    } else {
+      toast.success('Route locked as your active outing.');
+    }
+    setTimeout(() => {
+      resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   }
 
   return (
@@ -355,9 +393,39 @@ export default function QuickPlanPage() {
                 </label>
               </div>
 
+              <div>
+                <p className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">Quick time presets</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Morning · 9:30 AM', val: '09:30' },
+                    { label: 'Day · 12:30 PM', val: '12:30' },
+                    { label: 'Sunset · 5:30 PM', val: '17:30' },
+                    { label: 'Night · 8:30 PM', val: '20:30' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.val}
+                      type="button"
+                      onClick={() => setOutingTime(preset.val)}
+                      className={`rounded-md border px-2 py-1 text-[10px] font-medium transition ${
+                        outingTime === preset.val
+                          ? 'border-[#DC143C] bg-[#DC143C]/15 text-[#ff6b7e]'
+                          : 'border-white/10 bg-white/5 text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                {getVibeSuggestionHint(tags, outingTime) && (
+                  <p className="mt-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-neutral-300">
+                    {getVibeSuggestionHint(tags, outingTime)}
+                  </p>
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() => generate(false)}
+                onClick={() => generate(plans.length > 0)}
                 disabled={loading}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#DC143C] px-4 py-3 text-xs font-semibold text-white shadow-[0_8px_18px_rgba(220,20,60,0.22)] transition hover:bg-[#B80F2E] active:scale-[0.99] disabled:cursor-wait disabled:opacity-60"
               >
@@ -402,7 +470,19 @@ export default function QuickPlanPage() {
             </div>
           )}
 
-          {!loading && plans.length > 0 && (
+          {!loading && chosenPlan && (
+            <ChosenRouteView
+              plan={chosenPlan}
+              areaName={areaName}
+              headcount={headcount}
+              isSaved={savedIds.has(chosenPlan.id)}
+              isSaving={savingId === chosenPlan.id}
+              onBack={() => setChosenPlan(null)}
+              onSave={(p) => save(p)}
+            />
+          )}
+
+          {!loading && !chosenPlan && plans.length > 0 && (
             <>
               {/* Header with quick re-roll action */}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131315] px-4 py-3 sm:px-5">
@@ -462,18 +542,23 @@ export default function QuickPlanPage() {
                         </div>
                       </div>
 
-                      {/* Places List */}
-                      <div className="space-y-3 p-4 sm:p-5">
+                      {/* Places List + Inter-Stop Travel Connectors */}
+                      <div className="space-y-2.5 p-4 sm:p-5">
                         {(plan.slots || [])
                           .slice()
                           .sort((a: any, b: any) => (a.slotOrder ?? a.order ?? 0) - (b.slotOrder ?? b.order ?? 0))
-                          .map((slot: any, index: number) => {
+                          .map((slot: any, index: number, orderedSlots: any[]) => {
                             const imageUrl = getSlotImageUrl(slot);
+                            const nextSlot = orderedSlots[index + 1];
+                            const legMin = Number(slot.travelToNextMinutes || 0);
+                            const legDist = slot.travelToNextDistanceKm;
+                            const legMode = slot.travelToNextMode || 'AUTO';
+                            const legCost = Number(slot.travelToNextCost || 0);
                             return (
-                              <div
-                                key={slot.id || index}
-                                className="group flex flex-col sm:flex-row items-stretch gap-3 overflow-hidden rounded-xl border border-white/5 bg-white/[0.02] p-3 transition hover:border-white/15 hover:bg-white/[0.04]"
-                              >
+                              <React.Fragment key={slot.id || index}>
+                                <div
+                                  className="group flex flex-col sm:flex-row items-stretch gap-3 overflow-hidden rounded-xl border border-white/5 bg-white/[0.02] p-3 transition hover:border-white/15 hover:bg-white/[0.04]"
+                                >
                                 {/* Venue Image Thumbnail or Styled Badge Header */}
                                 {imageUrl ? (
                                   <div className="relative w-full sm:w-36 h-32 sm:h-auto shrink-0 overflow-hidden rounded-lg bg-neutral-900">
@@ -520,7 +605,14 @@ export default function QuickPlanPage() {
                                       </span>
                                     </div>
                                     <h4 className="mt-1 truncate text-sm font-semibold text-white group-hover:text-[#ff6b7e] transition-colors">
-                                      {slot.name || slot.venueName}
+                                      <a
+                                        href={mapsUrl(slot, areaName)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="hover:underline"
+                                      >
+                                        {slot.name || slot.venueName}
+                                      </a>
                                     </h4>
                                     {slot.note && (
                                       <p className="mt-1 text-xs leading-4 text-neutral-400 line-clamp-2 font-sans">
@@ -550,33 +642,87 @@ export default function QuickPlanPage() {
                                     )}
                                   </div>
                                 </div>
-                              </div>
+                                </div>
+
+                                {nextSlot && (
+                                  <div className="ml-4 flex flex-wrap items-center justify-between gap-2 border-l border-dashed border-[#DC143C]/45 pl-3 py-1 text-[11px] text-neutral-400">
+                                    <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                                      {legMode === 'WALK' ? (
+                                        <Footprints size={12} className="text-neutral-300" />
+                                      ) : legMode === 'TRAIN' ? (
+                                        <TrainFront size={12} className="text-neutral-300" />
+                                      ) : (
+                                        <CarFront size={12} className="text-neutral-300" />
+                                      )}
+                                      <span className="font-medium text-white">
+                                        {legMode === 'WALK' ? 'Walk' : legMode === 'TRAIN' ? 'Train + Auto' : 'Auto / Cab'}
+                                      </span>
+                                      <span>· {legMin > 0 ? `${legMin}m` : 'short hop'}</span>
+                                      {typeof legDist === 'number' && legDist > 0 && (
+                                        <span>· {legDist.toFixed(1)} km</span>
+                                      )}
+                                      <span>· {legCost > 0 ? `~₹${legCost}` : 'Free'}</span>
+                                    </span>
+                                    <a
+                                      href={buildLegDirectionsUrl(slot, nextSlot, areaName)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#ff6b7e] hover:underline"
+                                    >
+                                      Leg path <Navigation size={10} />
+                                    </a>
+                                  </div>
+                                )}
+                              </React.Fragment>
                             );
                           })}
                       </div>
                     </div>
 
-                    {/* Card Footer: Save Action */}
-                    <div className="flex items-center justify-between gap-3 bg-[#111316] px-4 py-3 sm:px-5 border-t border-white/10">
-                      <p className="text-[11px] text-neutral-500">Meals and breaks fit your start time.</p>
-                      <button
-                        type="button"
-                        onClick={() => save(plan)}
-                        disabled={savingId === plan.id || savedIds.has(plan.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${savedIds.has(plan.id)
-                          ? 'bg-[#DC143C]/15 text-[#ff6b7e]'
-                          : 'bg-[#24272d] text-white hover:bg-[#30353d]'
-                          }`}
-                      >
-                        {savingId === plan.id ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : savedIds.has(plan.id) ? (
-                          <Check size={13} />
-                        ) : (
-                          <Bookmark size={13} />
+                    {/* Card Footer: Full Path + Save + Choose Action */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 bg-[#111316] px-4 py-3 sm:px-5 border-t border-white/10">
+                      <a
+                        href={buildMultiStopDirectionsUrl(
+                          (plan.slots || []).slice().sort((a: any, b: any) => (a.slotOrder ?? a.order ?? 0) - (b.slotOrder ?? b.order ?? 0)),
+                          areaName
                         )}
-                        {savedIds.has(plan.id) ? 'Saved' : 'Save route'}
-                      </button>
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-300 hover:text-white transition"
+                      >
+                        <Route size={13} className="text-[#DC143C]" />
+                        {typeof plan.totalTravelDistanceKm === 'number' && plan.totalTravelDistanceKm > 0
+                          ? `Full path (${plan.totalTravelDistanceKm.toFixed(1)} km)`
+                          : 'Full travel path'}
+                      </a>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => save(plan)}
+                          disabled={savingId === plan.id || savedIds.has(plan.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition border ${savedIds.has(plan.id)
+                            ? 'border-[#DC143C]/30 bg-[#DC143C]/10 text-[#ff6b7e]'
+                            : 'border-white/10 bg-white/5 text-neutral-300 hover:bg-white/10 hover:text-white'
+                            }`}
+                        >
+                          {savingId === plan.id ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : savedIds.has(plan.id) ? (
+                            <Check size={13} />
+                          ) : (
+                            <Bookmark size={13} />
+                          )}
+                          {savedIds.has(plan.id) ? 'Saved' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => chooseRoute(plan)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC143C] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#B80F2E] active:scale-95"
+                        >
+                          <Sparkles size={13} />
+                          Choose route
+                        </button>
+                      </div>
                     </div>
                   </article>
                 ))}

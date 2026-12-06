@@ -36,7 +36,7 @@ function StarRow({ label, value, onChange }: { label: string; value: number; onC
             onClick={() => onChange(n)}
             className="text-lg leading-none focus:outline-none"
           >
-            <span className={(hovered || value) >= n ? 'text-[#00E1AB]' : 'text-[#353534]'}>★</span>
+            <span className={(hovered || value) >= n ? 'text-[#DC143C]' : 'text-[#353534]'}>★</span>
           </button>
         ))}
       </div>
@@ -61,8 +61,8 @@ function TravelComfort({ value, onChange }: { value: number; onChange: (v: numbe
             onClick={() => onChange(o.score)}
             className={`flex flex-col items-center px-2 py-1 rounded-[4px] border text-xs font-mono transition-colors ${
               value === o.score
-                ? 'border-[#00E1AB]/60 bg-[#00E1AB]/10 text-[#00E1AB]'
-                : 'border-[#353534] text-neutral-500 hover:border-[#00E1AB]/30'
+                ? 'border-[#DC143C]/60 bg-[#DC143C]/10 text-white'
+                : 'border-[#353534] text-neutral-500 hover:border-stone-600'
             }`}
           >
             <span className="text-base">{o.emoji}</span>
@@ -124,7 +124,7 @@ export function OutingFeedback({ historyId, groupId, planId, slots }: OutingFeed
 
   if (submitted) {
     return (
-      <div className="text-center text-[11px] font-mono text-[#00E1AB]/60 py-4 uppercase tracking-widest">
+      <div className="text-center text-[11px] font-mono text-neutral-300 py-4 uppercase tracking-widest">
         ✓ Feedback recorded
       </div>
     );
@@ -167,7 +167,7 @@ export function OutingFeedback({ historyId, groupId, planId, slots }: OutingFeed
                           onClick={() => setVenueRating(slot.placeId!, n)}
                           className="text-base leading-none"
                         >
-                          <span className={(venueRatings[slot.placeId!]?.rating ?? 0) >= n ? 'text-[#00E1AB]' : 'text-[#353534]'}>★</span>
+                          <span className={(venueRatings[slot.placeId!]?.rating ?? 0) >= n ? 'text-[#DC143C]' : 'text-[#353534]'}>★</span>
                         </button>
                       ))}
                     </div>
@@ -176,7 +176,7 @@ export function OutingFeedback({ historyId, groupId, planId, slots }: OutingFeed
                       onClick={() => toggleWouldVisit(slot.placeId!)}
                       className={`text-[9px] font-mono uppercase tracking-widest px-2 py-1 rounded-[3px] border transition-colors ${
                         venueRatings[slot.placeId!]?.wouldVisitAgain
-                          ? 'border-[#00E1AB]/60 bg-[#00E1AB]/10 text-[#00E1AB]'
+                          ? 'border-[#DC143C]/60 bg-[#DC143C]/10 text-white'
                           : 'border-[#353534] text-neutral-500'
                       }`}
                     >
@@ -215,7 +215,7 @@ export function OutingFeedback({ historyId, groupId, planId, slots }: OutingFeed
             type="button"
             onClick={handleSubmit}
             disabled={isPending}
-            className="w-full h-9 text-[10px] font-mono font-bold uppercase tracking-widest bg-[#00E1AB]/10 text-[#00E1AB] border border-[#00E1AB]/20 hover:bg-[#00E1AB]/20 rounded-[4px]"
+            className="w-full h-9 text-[10px] font-mono font-bold uppercase tracking-widest bg-[#DC143C] text-white hover:bg-[#B80F2E] rounded-[4px]"
           >
             {isPending ? 'Saving...' : 'Submit Feedback'}
           </Button>

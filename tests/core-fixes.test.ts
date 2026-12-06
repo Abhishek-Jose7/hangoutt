@@ -7,7 +7,11 @@ import { isAdminEmail } from '../src/lib/auth/adminEmails';
 import { apiResponse } from '../src/lib/utils/apiResponse';
 import { ValidationError } from '../src/lib/errors';
 import { estimateCostCents } from '../src/lib/services/costLedger';
-import { isHangoutWorthyCandidate } from '../src/lib/services/planner.service';
+import { isHangoutWorthyCandidate, getMealTypeForSlot, isMumbaiCrossCorridor, calculateMumbaiTravelBreakdown } from '../src/lib/services/planner.service';
+import { selectCandidateZones } from '../src/lib/algorithms/zoneSelection';
+import { decodePolyline5, estimateMumbaiLegTravel } from '../src/lib/maps/directions';
+import { getNearestStation, formatOriginLegEstimate } from '../src/lib/maps/stations';
+import { geocodeAddress } from '../src/lib/maps/geocoding';
 
 test('adminEmails matches canonical allowlist and env override', () => {
   assert.equal(isAdminEmail('abhishekjose780@gmail.com'), true);
@@ -85,4 +89,82 @@ test('exported static venue image files all exist on disk', () => {
   const venuesDir = path.resolve(process.cwd(), 'public', 'images', 'venues');
   const files = fs.readdirSync(venuesDir).filter((f) => f.endsWith('.jpg'));
   assert.equal(files.length, 13);
+});
+
+test('accent-folded chain/campus filter, dinner meal classification, and route leg fallback hold', () => {
+  assert.equal(
+    isHangoutWorthyCandidate({ name: 'Café Coffee Day', category: 'CAFE', rating: 4.1, reviewCount: 1500 }),
+    false
+  );
+  assert.equal(
+    isHangoutWorthyCandidate({ name: 'Civil Engineering Students Lounge and Cafe', category: 'CAFE', rating: 4.2, reviewCount: 100 }),
+    false
+  );
+  assert.equal(getMealTypeForSlot('RESTAURANT', '10:22 PM'), 'DINNER');
+  const leg = estimateMumbaiLegTravel({
+    from: { lat: 19.1197, lng: 72.9051 },
+    to: { lat: 19.1243, lng: 72.9154 },
+    outingTime: '20:30',
+    headcount: 2,
+  });
+  assert.ok(leg.durationMinutes > 0);
+  assert.ok(leg.distanceKm > 0.5);
+  assert.equal(leg.path.length, 2);
+  const decoded = decodePolyline5('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+  assert.equal(decoded.length, 3);
+});
+
+test('cross-corridor Mumbai rail estimates Virar to Seawoods realistically (~2.5-3h)', async () => {
+  const virar = await geocodeAddress('virar');
+  const seawoods = await geocodeAddress('seawoods');
+  assert.ok(virar.lat > 19.4 && virar.lng < 72.85, 'virar should resolve far northern western suburbs');
+  assert.ok(seawoods.lat < 19.05 && seawoods.lng > 73.0, 'seawoods should resolve Navi Mumbai');
+
+  assert.equal(isMumbaiCrossCorridor(virar, seawoods), true);
+  const breakdown = calculateMumbaiTravelBreakdown(virar, seawoods, '20:30');
+  assert.ok(breakdown.totalTime >= 150 && breakdown.totalTime <= 210, `expected 150-210m, got ${breakdown.totalTime}m`);
+  assert.ok(breakdown.trainTime >= 120, `expected realistic cross-corridor rail time, got ${breakdown.trainTime}m`);
+
+  const legEst = estimateMumbaiLegTravel({ from: virar, to: seawoods, outingTime: '20:30', headcount: 2 });
+  assert.equal(legEst.mode, 'TRAIN');
+  assert.ok(legEst.durationMinutes >= 150, `expected >=150m leg travel, got ${legEst.durationMinutes}m`);
+
+  const topZones = selectCandidateZones([virar, seawoods], '18:00').slice(0, 6).map((z) => z.name);
+  assert.ok(!topZones.some((n) => ['Seawoods', 'Sanpada', 'Vashi', 'Airoli', 'Dahisar'].includes(n)), `skewed zone appeared in top 6: ${topZones.join(', ')}`);
+  assert.ok(topZones.includes('Andheri') || topZones.includes('Bandra'), `expected fair transit hub in top 6, got ${topZones.join(', ')}`);
+});
+
+test('stations helper finds nearest MMR station and estimates origin legs', () => {
+  const station = getNearestStation(19.0212, 73.0192);
+  assert.match(station.name, /Seawoods/i);
+
+  const nearbyWalk = formatOriginLegEstimate({ lat: 19.0212, lng: 73.0192 }, { lat: 19.0230, lng: 73.0200 });
+  assert.equal(nearbyWalk.modeLabel, 'Walk');
+  assert.ok(nearbyWalk.durationMinutes >= 2);
+
+  const farRail = formatOriginLegEstimate({ lat: 19.4570, lng: 72.8110 }, { lat: 19.0212, lng: 73.0192 });
+  assert.equal(farRail.modeLabel, 'Local Train + Auto');
+  assert.ok(farRail.durationMinutes > 120);
+});
+
+test('selectCandidateZones finds corridor-fair midpoints instead of skewed endpoints', async () => {
+  const virar = await geocodeAddress('virar');
+  const seawoods = await geocodeAddress('seawoods');
+  const vsZones = selectCandidateZones([virar, seawoods], '18:00').slice(0, 5).map((z) => z.name);
+  assert.ok(vsZones.some((n) => ['Andheri', 'Bandra', 'Vile Parle', 'Santacruz', 'Khar'].includes(n)), `got ${vsZones.join(', ')}`);
+  assert.equal(vsZones.includes('Seawoods'), false);
+  assert.equal(vsZones.includes('Sanpada'), false);
+
+  const andheri = await geocodeAddress('andheri');
+  const vashi = await geocodeAddress('vashi');
+  const avZones = selectCandidateZones([andheri, vashi], '18:00').slice(0, 5).map((z) => z.name);
+  assert.ok(avZones.some((n) => ['Chembur', 'Ghatkopar', 'Vikhroli', 'Kurla'].includes(n)), `got ${avZones.join(', ')}`);
+  assert.equal(avZones.includes('Andheri'), false);
+  assert.equal(avZones.includes('Vashi'), false);
+
+  const churchgate = await geocodeAddress('churchgate');
+  const panvel = await geocodeAddress('panvel');
+  const cpZones = selectCandidateZones([churchgate, panvel], '18:00').slice(0, 5).map((z) => z.name);
+  assert.equal(cpZones.includes('Seawoods'), false);
+  assert.equal(cpZones.includes('Belapur'), false);
 });

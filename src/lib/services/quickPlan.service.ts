@@ -1,4 +1,5 @@
 import 'server-only';
+import { getDirectionsForLegs } from '../maps/directions';
 
 import { ValidationError } from '../errors';
 import { isHangoutApiConfigured, hangoutApi } from '../cloudflare/hangoutApi';
@@ -379,6 +380,81 @@ export const quickPlanService = {
         `Couldn't build a full outing near ${area.name} within ₹${perHeadBudget}/head. ` +
         `Try raising the budget, widening the area, or different tags.`
       );
+    }
+
+    // Enrich consecutive inter-stop legs via Ola Maps Directions (or Mumbai fallback) in one batch.
+    const legSpecs: Array<{
+      planIdx: number;
+      slotIdx: number;
+      from: { lat: number; lng: number };
+      to: { lat: number; lng: number };
+      outingTime?: string;
+    }> = [];
+    plans.forEach((plan: any, pIdx: number) => {
+      const slots = (plan.slots || [])
+        .slice()
+        .sort((a: any, b: any) => (a.slotOrder ?? a.order ?? 0) - (b.slotOrder ?? b.order ?? 0));
+      for (let sIdx = 0; sIdx < slots.length - 1; sIdx++) {
+        const cur = slots[sIdx];
+        const nxt = slots[sIdx + 1];
+        if (Number.isFinite(cur?.lat) && Number.isFinite(cur?.lng) && Number.isFinite(nxt?.lat) && Number.isFinite(nxt?.lng)) {
+          legSpecs.push({
+            planIdx: pIdx,
+            slotIdx: sIdx,
+            from: { lat: cur.lat, lng: cur.lng },
+            to: { lat: nxt.lat, lng: nxt.lng },
+            outingTime: cur.arrivalTime || input.outingTime,
+          });
+        }
+      }
+    });
+
+    if (legSpecs.length > 0) {
+      const legResults = await getDirectionsForLegs(
+        legSpecs.map((spec) => ({
+          from: spec.from,
+          to: spec.to,
+          outingTime: spec.outingTime,
+          headcount: input.headcount,
+        }))
+      );
+      legSpecs.forEach((spec, idx) => {
+        const dir = legResults[idx];
+        const plan = plans[spec.planIdx];
+        const slots = (plan.slots || [])
+          .slice()
+          .sort((a: any, b: any) => (a.slotOrder ?? a.order ?? 0) - (b.slotOrder ?? b.order ?? 0));
+        const cur = slots[spec.slotIdx];
+        if (cur && dir) {
+          cur.travelToNextMinutes = dir.durationMinutes;
+          cur.travelToNextDistanceKm = dir.distanceKm;
+          cur.travelToNextMode = dir.mode;
+          cur.travelToNextCost = dir.estimatedCostPerHead;
+          cur.travelToNextRouteSummary = dir.routeSummary;
+          cur.travelToNextPath = dir.path;
+          cur.travelProvider = dir.provider;
+        }
+      });
+
+      plans.forEach((plan: any) => {
+        const slots = plan.slots || [];
+        let totalTravelMin = 0;
+        let totalTravelKm = 0;
+        let usedOla = false;
+        for (let i = 0; i < slots.length - 1; i++) {
+          const leg = slots[i];
+          totalTravelMin += Number(leg.travelToNextMinutes || 0);
+          totalTravelKm += Number(leg.travelToNextDistanceKm || 0);
+          if (leg.travelProvider === 'ola') usedOla = true;
+        }
+        plan.totalTravelMinutes = totalTravelMin;
+        plan.totalTravelDistanceKm = Math.round(totalTravelKm * 100) / 100;
+        plan.travelProvider = usedOla ? 'ola' : 'estimated';
+        plan.totalDurationMinutes = slots.reduce(
+          (sum: number, s: any, sIdx: number) => sum + Number(s.durationMinutes || 0) + (sIdx < slots.length - 1 ? Number(s.travelToNextMinutes || 0) : 0),
+          0
+        );
+      });
     }
 
     return {

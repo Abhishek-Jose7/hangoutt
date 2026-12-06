@@ -116,14 +116,25 @@ export default function HistoryPage() {
                     {/* Venues checklist */}
                     {venues.length > 0 && (
                       <div>
-                        <h4 className="text-[9px] font-bold text-[#DC143C] uppercase tracking-wider mb-2">Venues Visited</h4>
-                        <div className="flex flex-wrap gap-2">
+                        <h4 className="text-[9px] font-bold text-[#DC143C] uppercase tracking-wider mb-2">Venues & Travel Path</h4>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {venues.map((venue: any, idx: number) => {
                             const name = typeof venue === 'object' && venue !== null ? (venue.name || venue.venueName) : venue;
+                            const time = typeof venue === 'object' && venue !== null ? venue.arrivalTime : null;
+                            const legMin = typeof venue === 'object' && venue !== null ? venue.travelToNextMinutes : null;
+                            const legDist = typeof venue === 'object' && venue !== null ? venue.travelToNextDistanceKm : null;
                             return (
-                              <span key={idx} className="inline-flex items-center rounded-full bg-stone-900 px-2.5 py-1 text-[9px] text-neutral-400 border border-stone-850">
-                                {name}
-                              </span>
+                              <React.Fragment key={idx}>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-stone-900 px-2.5 py-1 text-[9px] text-neutral-300 border border-stone-850">
+                                  {time ? <span className="text-[#ff6b7e]">{time}</span> : null}
+                                  <span>{name}</span>
+                                </span>
+                                {idx < venues.length - 1 && legMin ? (
+                                  <span className="text-[9px] text-neutral-500">
+                                    → {legMin}m{typeof legDist === 'number' && legDist > 0 ? ` (${legDist.toFixed(1)} km)` : ''} →
+                                  </span>
+                                ) : null}
+                              </React.Fragment>
                             );
                           })}
                         </div>

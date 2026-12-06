@@ -15,7 +15,11 @@ async function getRequestIp() {
     || undefined;
 }
 
-export async function generatePlan(groupId: string, options: string[] = []): ActionResponse<any> {
+export async function generatePlan(
+  groupId: string,
+  options: string[] = [],
+  forceRegenerate = false
+): ActionResponse<any> {
   try {
     const ip = await getRequestIp();
 
@@ -27,6 +31,7 @@ export async function generatePlan(groupId: string, options: string[] = []): Act
         clerkId: apiUser.clerkId,
         email: apiUser.email,
         ip,
+        forceRegenerate,
       });
 
       revalidatePath(`/groups/${groupId}`);
@@ -49,6 +54,7 @@ export async function generatePlan(groupId: string, options: string[] = []): Act
       ip,
       clerkId: user.clerkId,
       email: (user as any).email,
+      forceRegenerate,
     });
 
     revalidatePath(`/groups/${groupId}`);

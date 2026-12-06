@@ -1,5 +1,5 @@
 import { db, safeTransaction } from '../db/client';
-import { plans, planSlots, memberTravelMetrics } from '../db/schema';
+import { plans, planSlots, memberTravelMetrics, places } from '../db/schema';
 import { eq, sql } from 'drizzle-orm';
 
 export type Plan = typeof plans.$inferSelect;
@@ -41,18 +41,31 @@ export const planRepository = {
 
     const planIds = groupPlans.map((p: any) => p.id);
 
-    // Fetch slots and member travel metrics in parallel
-    const [slots, travelMetrics] = await Promise.all([
+    // Fetch slots (joined with places for coordinates) and member travel metrics in parallel
+    const [slotRows, travelMetrics] = await Promise.all([
       db
-        .select()
+        .select({
+          slot: planSlots,
+          lat: places.lat,
+          lng: places.lng,
+          address: places.address,
+        })
         .from(planSlots)
-        .where(sql`plan_id IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`)
+        .leftJoin(places, eq(planSlots.venueId, places.id))
+        .where(sql`${planSlots.planId} IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`)
         .orderBy(planSlots.slotOrder),
       db
         .select()
         .from(memberTravelMetrics)
         .where(sql`plan_id IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`),
     ]);
+
+    const slots = slotRows.map((r: any) => ({
+      ...r.slot,
+      lat: r.lat ?? null,
+      lng: r.lng ?? null,
+      address: r.address ?? null,
+    }));
 
     const slotsMap = slots.reduce((acc: any, slot: any) => {
       if (!acc[slot.planId]) {
@@ -99,10 +112,16 @@ export const planRepository = {
     
     if (!planResult[0]) return undefined;
 
-    const [slots, travelMetrics] = await Promise.all([
+    const [slotRows, travelMetrics] = await Promise.all([
       db
-        .select()
+        .select({
+          slot: planSlots,
+          lat: places.lat,
+          lng: places.lng,
+          address: places.address,
+        })
         .from(planSlots)
+        .leftJoin(places, eq(planSlots.venueId, places.id))
         .where(eq(planSlots.planId, planId))
         .orderBy(planSlots.slotOrder),
       db
@@ -110,6 +129,13 @@ export const planRepository = {
         .from(memberTravelMetrics)
         .where(eq(memberTravelMetrics.planId, planId)),
     ]);
+
+    const slots = slotRows.map((r: any) => ({
+      ...r.slot,
+      lat: r.lat ?? null,
+      lng: r.lng ?? null,
+      address: r.address ?? null,
+    }));
 
     let parsedWhyRecommended: string[] = [];
     if (planResult[0].whyRecommended) {

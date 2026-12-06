@@ -1343,14 +1343,16 @@ async function getPlans(request: Request, env: Env, groupId: string) {
   const [slotsRes, travelsRes] = await env.DB.batch([
     env.DB.prepare(
       `SELECT 
-        id, plan_id AS planId, slot_order AS slotOrder, venue_id AS venueId,
-        experience_id AS experienceId, venue_name AS venueName, name, category,
-        arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
-        travel_to_next_minutes AS travelToNextMinutes, estimated_cost_per_head AS estimatedCostPerHead, note,
-        travel_to_next_cost AS travelToNextCost, image_url AS imageUrl, link
-       FROM plan_slots
-       WHERE plan_id IN (${placeholders})
-       ORDER BY slot_order`
+        ps.id, ps.plan_id AS planId, ps.slot_order AS slotOrder, ps.venue_id AS venueId,
+        ps.experience_id AS experienceId, ps.venue_name AS venueName, ps.name, ps.category,
+        ps.arrival_time AS arrivalTime, ps.duration_minutes AS durationMinutes,
+        ps.travel_to_next_minutes AS travelToNextMinutes, ps.estimated_cost_per_head AS estimatedCostPerHead, ps.note,
+        ps.travel_to_next_cost AS travelToNextCost, ps.image_url AS imageUrl, ps.link,
+        pl.lat AS lat, pl.lng AS lng, pl.address AS address
+       FROM plan_slots ps
+       LEFT JOIN places pl ON pl.id = ps.venue_id
+       WHERE ps.plan_id IN (${placeholders})
+       ORDER BY ps.slot_order`
     ).bind(...planIds),
     env.DB.prepare(
       `SELECT 
@@ -1421,12 +1423,14 @@ async function getSharedPlan(request: Request, env: Env, planId: string, ctx?: W
     ).bind(planId),
     env.DB.prepare(
       `SELECT
-        slot_order AS slotOrder, venue_id AS venueId, venue_name AS venueName, name, category,
-        arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
-        estimated_cost_per_head AS estimatedCostPerHead, note, image_url AS imageUrl, link
-       FROM plan_slots
-       WHERE plan_id = ?
-       ORDER BY slot_order`
+        ps.slot_order AS slotOrder, ps.venue_id AS venueId, ps.venue_name AS venueName, ps.name, ps.category,
+        ps.arrival_time AS arrivalTime, ps.duration_minutes AS durationMinutes,
+        ps.estimated_cost_per_head AS estimatedCostPerHead, ps.note, ps.image_url AS imageUrl, ps.link,
+        pl.lat AS lat, pl.lng AS lng, pl.address AS address
+       FROM plan_slots ps
+       LEFT JOIN places pl ON pl.id = ps.venue_id
+       WHERE ps.plan_id = ?
+       ORDER BY ps.slot_order`
     ).bind(planId),
   ]);
 
@@ -1668,13 +1672,13 @@ async function closeVoting(request: Request, env: Env, groupId: string) {
   const outingDate = groupRow.outingDate || body.outingDate || now.slice(0, 10);
   const venuesJson = winnerSlots.length > 0
     ? JSON.stringify(winnerSlots.map((s) => ({
-        name: s.venue_name || s.name,
-        category: s.category,
-        arrivalTime: s.arrival_time,
-        durationMinutes: s.duration_minutes,
-        estimatedCostPerHead: s.estimated_cost_per_head,
-        note: s.note,
-      })))
+      name: s.venue_name || s.name,
+      category: s.category,
+      arrivalTime: s.arrival_time,
+      durationMinutes: s.duration_minutes,
+      estimatedCostPerHead: s.estimated_cost_per_head,
+      note: s.note,
+    })))
     : (body.venuesJson || '[]');
   const presentParticipants = presentRes.results || [];
   const participantsJson = presentParticipants.length > 0
@@ -1908,6 +1912,11 @@ async function saveQuickPlanWorker(request: Request, env: Env, ctx?: WorkerExecu
       slots: Array<{
         name: string; category: string; arrivalTime?: string; durationMinutes?: number;
         estimatedCostPerHead?: number; note?: string; venueId?: string;
+        rating?: number | null; address?: string; link?: string; imageUrl?: string;
+        lat?: number; lng?: number;
+        travelToNextMinutes?: number | null; travelToNextDistanceKm?: number | null;
+        travelToNextMode?: string | null; travelToNextCost?: number | null;
+        travelToNextRouteSummary?: string | null;
       }>;
     };
     outingDate?: string;
@@ -1935,6 +1944,17 @@ async function saveQuickPlanWorker(request: Request, env: Env, ctx?: WorkerExecu
     durationMinutes: s.durationMinutes,
     estimatedCostPerHead: s.estimatedCostPerHead,
     note: s.note,
+    rating: s.rating ?? null,
+    address: s.address ?? undefined,
+    link: s.link ?? undefined,
+    imageUrl: s.imageUrl ?? undefined,
+    lat: s.lat ?? undefined,
+    lng: s.lng ?? undefined,
+    travelToNextMinutes: s.travelToNextMinutes ?? null,
+    travelToNextDistanceKm: s.travelToNextDistanceKm ?? null,
+    travelToNextMode: s.travelToNextMode ?? null,
+    travelToNextCost: s.travelToNextCost ?? null,
+    travelToNextRouteSummary: s.travelToNextRouteSummary ?? null,
   })));
   const participantsJson = JSON.stringify(
     Array.from({ length: Math.max(1, body.headcount || 1) }, (_, i) => ({
@@ -2533,7 +2553,7 @@ async function discoverExperiences(db: D1Database, tavilyApiKey?: string) {
         for (const r of existingRes.results || []) {
           if (r.first_seen) firstSeenMap.set(r.id, r.first_seen);
         }
-      } catch {}
+      } catch { }
 
       const upsertStmts = parsedItems.map((item) => {
         const firstSeen = firstSeenMap.get(item.id) || nowTime;
@@ -2701,15 +2721,19 @@ async function getAdminPlacesWorker(request: Request, env: Env) {
       conditions.push(`p.is_hidden = 0`);
     } else if (visibilityFilter === 'FEATURED') {
       conditions.push(`p.is_featured = 1`);
+    } else if (visibilityFilter === 'REVIEWED') {
+      conditions.push(`p.is_hidden = 0 AND COALESCE(p.rating, 0) > 0 AND COALESCE(p.review_count, 0) > 0`);
+    } else if (visibilityFilter === 'UNRATED') {
+      conditions.push(`p.is_hidden = 0 AND (p.rating IS NULL OR p.rating <= 0 OR p.review_count IS NULL OR p.review_count = 0)`);
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const orderDir = sortOrder === 'desc' ? 'DESC' : 'ASC';
     const orderSql =
       sortField === 'rating'
-        ? `COALESCE(p.rating, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+        ? `CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating ${orderDir}, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`
         : sortField === 'reviews'
-        ? `COALESCE(p.review_count, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+        ? `CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count ${orderDir}, p.name COLLATE NOCASE ASC`
         : sortField === 'overall'
         ? `COALESCE(s.overall, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
         : sortField === 'mandatoryCost'
@@ -3174,6 +3198,7 @@ export default {
       if (url.pathname === '/internal/places/by-zone' && request.method === 'POST') return finalize(await handlePlacesByZone(request, env));
       if (url.pathname === '/internal/places/zone-fallbacks' && request.method === 'GET') return finalize(await handleZoneFallbacks(request, env));
       if (url.pathname === '/internal/places/experiences' && request.method === 'GET') return finalize(await handleExperiencesRead(request, env));
+      if (url.pathname === '/internal/maps/directions' && request.method === 'POST') return finalize(await handleMapsDirections(request, env));
 
       if (url.pathname === '/api/admin/discover-zone' && request.method === 'POST') return finalize(await handleAdminDiscoverZone(request, env));
       if (url.pathname === '/api/admin/trigger-cron' && request.method === 'POST') {
@@ -3634,13 +3659,13 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
     const expectedImageUrl = ref ? `/api/places/photo?ref=${encodeURIComponent(ref)}` : '';
     const cached = id
       ? await env.DB.prepare(
-          `SELECT image_data FROM places
+        `SELECT image_data FROM places
            WHERE image_data IS NOT NULL AND id = ? LIMIT 1`
-        ).bind(id).first<{ image_data: string }>()
+      ).bind(id).first<{ image_data: string }>()
       : await env.DB.prepare(
-          `SELECT image_data FROM places
+        `SELECT image_data FROM places
            WHERE image_data IS NOT NULL AND image_url = ? LIMIT 1`
-        ).bind(expectedImageUrl).first<{ image_data: string }>();
+      ).bind(expectedImageUrl).first<{ image_data: string }>();
 
     if (cached && cached.image_data) {
       const imageBuffer = base64ToArrayBuffer(cached.image_data);
@@ -3659,17 +3684,17 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
       try {
         const placeRecord = id
           ? await env.DB.prepare(
-              `SELECT pc.category
+            `SELECT pc.category
                FROM places p
                JOIN place_categories pc ON p.id = pc.place_id
                WHERE p.id = ? LIMIT 1`
-            ).bind(id).first<{ category: string }>()
+          ).bind(id).first<{ category: string }>()
           : await env.DB.prepare(
-              `SELECT pc.category
+            `SELECT pc.category
                FROM places p
                JOIN place_categories pc ON p.id = pc.place_id
                WHERE p.image_url = ? LIMIT 1`
-            ).bind(expectedImageUrl).first<{ category: string }>();
+          ).bind(expectedImageUrl).first<{ category: string }>();
         const fallbackUrl = getCategoryImageUrl(placeRecord?.category, id || ref);
         return new Response(null, {
           status: 307,
@@ -3755,6 +3780,7 @@ async function handlePlacesByZone(request: Request, env: Env) {
            AND p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?
          ORDER BY (
            COALESCE(ps.overall, 0)
+           + CASE WHEN COALESCE(p.review_count, 0) >= 20 AND COALESCE(p.rating, 0) >= 4.0 THEN 0.20 WHEN COALESCE(p.review_count, 0) > 0 THEN 0.10 ELSE 0 END
            + CASE WHEN p.is_featured = 1 THEN 0.25 ELSE 0 END
            + MIN(0.15, COALESCE(rm.times_won, 0) * 0.03)
          ) DESC,
@@ -3788,6 +3814,102 @@ async function handlePlacesByZone(request: Request, env: Env) {
     if (oldestKey) zonePlacesMemoryCache.delete(oldestKey);
   }
   return new Response(body, { headers: { ...JSON_HEADERS, ...corsHeaders(env), 'Cache-Control': 'private, max-age=20' } });
+}
+
+const olaDirectionsMemoryCache = new Map<string, { expiresAt: number; result: any }>();
+const OLA_DIRECTIONS_CACHE_MS = 15 * 60 * 1000;
+
+async function handleMapsDirections(request: Request, env: Env) {
+  const body = await readJson<{
+    legs?: Array<{ from: { lat: number; lng: number }; to: { lat: number; lng: number }; mode?: string }>;
+  }>(request);
+  const rawLegs = Array.isArray(body?.legs) ? body.legs.slice(0, 12) : [];
+  if (rawLegs.length === 0) {
+    return json({ success: true, data: { olaConfigured: Boolean(env.OLA_MAPS_API_KEY), results: [] } }, { headers: corsHeaders(env) });
+  }
+
+  const apiKey = env.OLA_MAPS_API_KEY || '';
+  if (!apiKey) {
+    return json({
+      success: true,
+      data: {
+        olaConfigured: false,
+        olaStatus: 0,
+        results: rawLegs.map(() => ({ ok: false, reason: 'OLA_MAPS_API_KEY not set' })),
+      },
+    }, { headers: corsHeaders(env) });
+  }
+
+  let latestStatus = 0;
+  const results = await Promise.all(
+    rawLegs.map(async (leg) => {
+      const fLat = Number(leg?.from?.lat);
+      const fLng = Number(leg?.from?.lng);
+      const tLat = Number(leg?.to?.lat);
+      const tLng = Number(leg?.to?.lng);
+      const mode = leg?.mode === 'walking' ? 'walking' : 'driving';
+      if (!Number.isFinite(fLat) || !Number.isFinite(fLng) || !Number.isFinite(tLat) || !Number.isFinite(tLng)) {
+        return { ok: false, reason: 'Invalid coordinates' };
+      }
+
+      const key = `${fLat.toFixed(4)},${fLng.toFixed(4)}->${tLat.toFixed(4)},${tLng.toFixed(4)}:${mode}`;
+      const cached = olaDirectionsMemoryCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.result;
+      }
+
+      try {
+        const olaUrl = `https://api.olamaps.io/routing/v1/directions?origin=${fLat},${fLng}&destination=${tLat},${tLng}&mode=${mode}&api_key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(olaUrl, {
+          method: 'POST',
+          headers: {
+            'X-Request-Id': uuid(),
+            'Referer': 'http://localhost:3000/',
+            'Origin': 'http://localhost:3000',
+          },
+          signal: AbortSignal.timeout(2500),
+        });
+        latestStatus = res.status;
+        if (!res.ok) {
+          const errText = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 140);
+          return { ok: false, status: res.status, reason: `HTTP ${res.status}${errText ? `: ${errText}` : ''}` };
+        }
+        const payload = await res.json() as any;
+        const route = payload?.routes?.[0];
+        const firstLeg = route?.legs?.[0];
+        const distMeters = Number(firstLeg?.distance ?? 0);
+        const durSeconds = Number(firstLeg?.duration ?? 0);
+        if (!Number.isFinite(distMeters) || distMeters <= 0 || !Number.isFinite(durSeconds) || durSeconds <= 0) {
+          return { ok: false, status: res.status, reason: 'Empty route response' };
+        }
+        const out = {
+          ok: true,
+          status: res.status,
+          distanceKm: Math.round((distMeters / 1000) * 100) / 100,
+          durationMinutes: Math.max(1, Math.round(durSeconds / 60)),
+          routeSummary: typeof route?.summary === 'string' ? route.summary : '',
+          polyline: typeof route?.overview_polyline === 'string' ? route.overview_polyline : undefined,
+        };
+        olaDirectionsMemoryCache.set(key, { expiresAt: Date.now() + OLA_DIRECTIONS_CACHE_MS, result: out });
+        if (olaDirectionsMemoryCache.size > 128) {
+          const oldest = olaDirectionsMemoryCache.keys().next().value;
+          if (oldest) olaDirectionsMemoryCache.delete(oldest);
+        }
+        return out;
+      } catch (err: any) {
+        return { ok: false, status: 0, reason: err?.name === 'TimeoutError' ? 'timeout' : 'fetch_error' };
+      }
+    })
+  );
+
+  return json({
+    success: true,
+    data: {
+      olaConfigured: true,
+      olaStatus: latestStatus,
+      results,
+    },
+  }, { headers: corsHeaders(env) });
 }
 
 async function handleZoneFallbacks(_request: Request, env: Env) {
@@ -4007,7 +4129,7 @@ async function handleInflightAcquire(request: Request, env: Env) {
       .bind(body.key)
       .first<{ expiresAtUnix: number }>();
     if (!row || row.expiresAtUnix < nowSec) {
-      await env.DB.prepare(`DELETE FROM inflight_requests WHERE key = ?`).bind(body.key).run().catch(() => {});
+      await env.DB.prepare(`DELETE FROM inflight_requests WHERE key = ?`).bind(body.key).run().catch(() => { });
       // Retry once, failing closed on conflict.
       try {
         await env.DB
@@ -4025,7 +4147,7 @@ async function handleInflightAcquire(request: Request, env: Env) {
 
 async function handleInflightRelease(request: Request, env: Env) {
   const { key } = await readJson<{ key: string }>(request);
-  await env.DB.prepare(`DELETE FROM inflight_requests WHERE key = ?`).bind(key).run().catch(() => {});
+  await env.DB.prepare(`DELETE FROM inflight_requests WHERE key = ?`).bind(key).run().catch(() => { });
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 
@@ -4057,7 +4179,7 @@ async function handleCostRecord(request: Request, env: Env) {
       body.cacheHit ? 1 : 0
     )
     .run()
-    .catch(() => {});
+    .catch(() => { });
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 
@@ -4103,7 +4225,7 @@ async function handleRollupBump(request: Request, env: Env) {
       body.timeSavedMs ?? 0
     )
     .run()
-    .catch(() => {});
+    .catch(() => { });
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 
@@ -4155,7 +4277,7 @@ async function handleRollupBumpBatch(request: Request, env: Env) {
         b.timeSavedMs ?? 0
       )
   );
-  await env.DB.batch(statements).catch(() => {});
+  await env.DB.batch(statements).catch(() => { });
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 

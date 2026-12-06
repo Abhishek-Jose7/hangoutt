@@ -58,7 +58,7 @@ export default function AdminPlacesPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const pageSize = 50;
-  const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED'>('ALL');
+  const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED' | 'REVIEWED' | 'UNRATED'>('ALL');
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -337,6 +337,8 @@ export default function AdminPlacesPage() {
                   >
                     <option value="ALL" className="bg-stone-950 text-white">all</option>
                     <option value="VISIBLE" className="bg-stone-950 text-white">visible</option>
+                    <option value="REVIEWED" className="bg-stone-950 text-white">reviewed</option>
+                    <option value="UNRATED" className="bg-stone-950 text-white">unrated</option>
                     <option value="HIDDEN" className="bg-stone-950 text-white">hidden</option>
                     <option value="FEATURED" className="bg-stone-950 text-white">featured</option>
                   </select>
@@ -480,11 +482,23 @@ export default function AdminPlacesPage() {
 
                         {/* Rating */}
                         <td className="py-3 px-4">
-                          <div className="flex items-center gap-1">
-                            <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
-                            <span className="font-mono text-white">{Number(place.rating || 0).toFixed(1)}</span>
-                            <span className="text-[10px] text-neutral-500">({place.reviewCount || 0})</span>
-                          </div>
+                          {Number(place.rating || 0) > 0 && Number(place.reviewCount || 0) > 0 ? (
+                            <div className="flex items-center gap-1">
+                              <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
+                              <span className="font-mono text-white">{Number(place.rating).toFixed(1)}</span>
+                              <span className="text-[10px] text-neutral-500">({place.reviewCount})</span>
+                            </div>
+                          ) : Number(place.rating || 0) > 0 ? (
+                            <div className="flex items-center gap-1">
+                              <Star className="h-3.5 w-3.5 fill-amber-500/60 text-amber-500/60" />
+                              <span className="font-mono text-neutral-200">{Number(place.rating).toFixed(1)}</span>
+                              <span className="text-[10px] text-neutral-500">(—)</span>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-[4px] bg-stone-900 border border-stone-800 text-[10px] font-mono text-neutral-500">
+                              Unrated
+                            </span>
+                          )}
                         </td>
 
                         {/* Mandatory Cost */}

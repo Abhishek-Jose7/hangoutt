@@ -90,14 +90,14 @@ export async function getAdminPlaces(): ActionResponse<any[]> {
       const R = 6371; // km
       const dLat = (lat2 - lat1) * Math.PI / 180;
       const dLon = (lon2 - lon1) * Math.PI / 180;
-      const a = 
-        Math.sin(dLat/2) * Math.sin(dLat/2) +
-        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
-        Math.sin(dLon/2) * Math.sin(dLon/2);
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
       return R * c;
     }
-    
+
     const byId = new Map<string, any>();
     for (const row of joinedPlaces as any[]) {
       const existing = byId.get(row.id);
@@ -160,7 +160,7 @@ export interface AdminPlacesPageParams {
   pageSize?: number;
   q?: string;
   category?: string;
-  visibility?: 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED';
+  visibility?: 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED' | 'REVIEWED' | 'UNRATED';
   sort?: 'name' | 'rating' | 'reviews' | 'overall' | 'mandatoryCost';
   sortOrder?: 'asc' | 'desc';
 }
@@ -174,7 +174,7 @@ export async function getAdminPlacesPaginated(
     const pageSize = Math.max(1, Math.min(200, params.pageSize ?? 50));
     const q = (params.q ?? '').trim();
     const category = (params.category ?? 'ALL').trim().toUpperCase();
-    const visibility = (params.visibility ?? 'ALL').toUpperCase() as 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED';
+    const visibility = (params.visibility ?? 'ALL').toUpperCase() as 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED' | 'REVIEWED' | 'UNRATED';
     const sort = params.sort ?? 'name';
     const sortOrder = params.sortOrder === 'desc' ? 'desc' : 'asc';
 
@@ -235,14 +235,22 @@ export async function getAdminPlacesPaginated(
       conditions.push(sql`p.is_hidden = 0`);
     } else if (visibility === 'FEATURED') {
       conditions.push(sql`p.is_featured = 1`);
+    } else if (visibility === 'REVIEWED') {
+      conditions.push(sql`p.is_hidden = 0 AND COALESCE(p.rating, 0) > 0 AND COALESCE(p.review_count, 0) > 0`);
+    } else if (visibility === 'UNRATED') {
+      conditions.push(sql`p.is_hidden = 0 AND (p.rating IS NULL OR p.rating <= 0 OR p.review_count IS NULL OR p.review_count = 0)`);
     }
 
     const whereClause = conditions.length > 0 ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
     const orderSql =
       sort === 'rating'
-        ? (sortOrder === 'asc' ? sql`COALESCE(p.rating, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(p.rating, 0) DESC, p.name COLLATE NOCASE ASC`)
+        ? (sortOrder === 'asc'
+            ? sql`CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating ASC, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`
+            : sql`CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating DESC, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`)
         : sort === 'reviews'
-        ? (sortOrder === 'asc' ? sql`COALESCE(p.review_count, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`)
+        ? (sortOrder === 'asc'
+            ? sql`CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count ASC, p.name COLLATE NOCASE ASC`
+            : sql`CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count DESC, p.name COLLATE NOCASE ASC`)
         : sort === 'overall'
         ? (sortOrder === 'asc' ? sql`COALESCE(s.overall, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(s.overall, 0) DESC, p.name COLLATE NOCASE ASC`)
         : sort === 'mandatoryCost'

@@ -7,7 +7,7 @@ YOUR STRICT RULES:
 1. Do NOT change, add, delete, or swap any venues, experiences, coordinates, IDs, times, durations, travel times, or costs. Keep them EXACTLY as provided in the input.
 2. For each plan:
    - Make sure the "name" is a clean, readable neighborhood name in Mumbai (e.g., "Bandra West", "Colaba", "Thane", "Vashi").
-   - Write a compelling, premium "tagline" (one sentence, max 12 words) describing the vibe of the outing. Ensure the tagline is time-of-day aware: check the group's "outingTime" (e.g., if the outing starts in the morning/afternoon, refer to it as a "day out", "afternoon escape", or "day date", and NEVER refer to it as a "night out" or "date night" unless the start time is 5:00 PM (17:00) or later).
+   - Write a compelling, premium "tagline" (one sentence, max 14 words) describing ONLY the actual categories/stops in this plan's "slots" and matching the "outingTime". Check "outingTime": before 12:00 use "morning", 12:00-16:59 use "afternoon"/"day", 17:00-19:59 use "evening", 20:00+ use "late evening"/"night". NEVER call an outing after 17:00 a "day out", and NEVER mention bowling, arcades, pottery, galleries, museums, or dinner unless a slot in this plan actually has that category!
    - Write a list of exactly 3 to 5 "whyRecommended" strings (reasons) describing why this plan was recommended (e.g., "✓ Fits Creative vibe", "✓ Everyone can afford it", "✓ High conversation score", "✓ Balanced travel time").
 3. For each slot:
    - Keep the provided category, arrivalTime, and mealType as the source of truth. If mealType is BREAKFAST, BRUNCH, LUNCH, SNACKS, DINNER, LATE_NIGHT_BITE, or DESSERT, name that exact occasion naturally; never relabel it based on generic venue habits.
@@ -21,6 +21,7 @@ export function buildItineraryPrompt(draftItineraries: any[], groupContext: any)
     itineraries: draftItineraries.map(itinerary => ({
       id: itinerary.id,
       name: itinerary.name,
+      tagline: itinerary.tagline,
       budgetTier: itinerary.budgetTier,
       totalEstimatedCostPerHead: itinerary.totalEstimatedCostPerHead,
       totalDurationMinutes: itinerary.totalDurationMinutes,
