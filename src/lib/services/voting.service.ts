@@ -11,30 +11,29 @@ import { validateStatusTransition } from './group.service';
 
 export const votingService = {
   async castVote(userId: string, groupId: string, planId: string) {
-    // 1. Verify user is member
-    const member = await memberRepository.getMember(groupId, userId);
-    if (!member) {
-      throw new ForbiddenError('You are not a member of this planning group.');
-    }
-
-    // 2. Validate input
+    // Validate input first before touching DB
     const parsed = createVoteSchema.safeParse({ groupId, planId });
     if (!parsed.success) {
       throw new ValidationError('Invalid vote parameters', parsed.error.flatten());
     }
 
-    // 3. Verify group voting status is OPEN
-    const group = await groupRepository.findById(groupId);
+    // Load membership, group, plan, and previous vote in parallel instead of 4 sequential queries
+    const [member, group, plan, prevVote] = await Promise.all([
+      memberRepository.getMember(groupId, userId),
+      groupRepository.findById(groupId),
+      planRepository.getPlanWithSlots(planId),
+      voteRepository.findByGroupAndUser(groupId, userId),
+    ]);
+
+    if (!member) {
+      throw new ForbiddenError('You are not a member of this planning group.');
+    }
     if (!group || group.status === 'DELETED') {
       throw new NotFoundError('Group not found.');
     }
-
     if (group.status !== 'VOTING' || group.votingStatus !== 'OPEN') {
       throw new VoteClosedError('Voting is currently closed for this group outing.');
     }
-
-    // 4. Verify plan exists
-    const plan = await planRepository.getPlanWithSlots(planId);
     if (!plan || plan.groupId !== groupId) {
       throw new NotFoundError('Selected itinerary plan not found in this group.');
     }
@@ -46,8 +45,7 @@ export const votingService = {
       return require('crypto').randomUUID();
     };
 
-    // 5. Upsert vote (enforcing one vote per member)
-    const prevVote = await voteRepository.findByGroupAndUser(groupId, userId);
+    // Upsert vote (enforcing one vote per member)
     const result = await voteRepository.upsertVote({
       id: uuid(),
       groupId,
@@ -55,33 +53,33 @@ export const votingService = {
       planId,
     });
 
-    // Only increment timesVoted locally when vote changes or is new, deduped per venue
-    if (prevVote?.planId !== planId) {
+    // Increment timesVoted in a single batched multi-row upsert when vote changes
+    if (prevVote?.planId !== planId && plan.slots?.length) {
       try {
-        if (plan && plan.slots) {
-          const uniqueVenueIds = Array.from(new Set(
-            plan.slots
-              .map((s) => s.venueId)
-              .filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
-          ));
-          for (const venueId of uniqueVenueIds) {
-            await db.run(sql`
-              INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-              VALUES (${venueId}, 0, 0, 1, 0)
-              ON CONFLICT(place_id)
-              DO UPDATE SET times_voted = times_voted + 1
-            `);
-          }
+        const uniqueVenueIds = Array.from(new Set(
+          plan.slots
+            .map((s) => s.venueId)
+            .filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+        ));
+        if (uniqueVenueIds.length > 0) {
+          await db.run(sql`
+            INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
+            VALUES ${sql.join(uniqueVenueIds.map((vid) => sql`(${vid}, 0, 0, 1, 0)`), sql`, `)}
+            ON CONFLICT(place_id)
+            DO UPDATE SET times_voted = times_voted + 1
+          `);
         }
       } catch (err) {
         console.error('Failed to increment local timesVoted:', err);
       }
     }
 
-    // 6. Check if all present members have voted. If so, automatically finalize voting.
-    const members = await memberRepository.getMembersWithUserDetails(groupId);
+    // Check readiness for automatic voting finalization in parallel
+    const [members, tallies] = await Promise.all([
+      memberRepository.getMembersWithUserDetails(groupId),
+      voteRepository.countVotes(groupId),
+    ]);
     const presentMembers = members.filter((m) => m.isPresent === 1);
-    const tallies = await voteRepository.countVotes(groupId);
     const totalVotes = tallies.reduce((sum, t) => sum + t.count, 0);
 
     if (presentMembers.length > 0 && totalVotes >= presentMembers.length) {

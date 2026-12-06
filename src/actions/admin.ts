@@ -161,7 +161,8 @@ export interface AdminPlacesPageParams {
   q?: string;
   category?: string;
   visibility?: 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED';
-  sort?: 'name' | 'rating' | 'reviews' | 'overall';
+  sort?: 'name' | 'rating' | 'reviews' | 'overall' | 'mandatoryCost';
+  sortOrder?: 'asc' | 'desc';
 }
 
 export async function getAdminPlacesPaginated(
@@ -175,6 +176,7 @@ export async function getAdminPlacesPaginated(
     const category = (params.category ?? 'ALL').trim().toUpperCase();
     const visibility = (params.visibility ?? 'ALL').toUpperCase() as 'ALL' | 'VISIBLE' | 'HIDDEN' | 'FEATURED';
     const sort = params.sort ?? 'name';
+    const sortOrder = params.sortOrder === 'desc' ? 'desc' : 'asc';
 
     if (isHangoutApiConfigured()) {
       const qs = new URLSearchParams({
@@ -184,6 +186,7 @@ export async function getAdminPlacesPaginated(
         category,
         visibility,
         sort,
+        sortOrder,
       });
       const res = await hangoutApi<{
         success: boolean;
@@ -199,45 +202,117 @@ export async function getAdminPlacesPaginated(
       return apiResponse.success({ items, ...meta });
     }
 
-    const fullRes = await getAdminPlaces();
-    if (!fullRes.success) return fullRes as any;
+    // SQL-level filtering, sorting & LIMIT/OFFSET pagination (avoids scanning full catalog into JS)
+    const { db } = await import('@/lib/db/client');
+    const { places, placeCosts, placeScores, placeCategories, zones } = await import('@/lib/db/schema');
+    const { and, eq, inArray, sql } = await import('drizzle-orm');
 
-    let filtered = fullRes.data;
+    const dbZones: Array<{ name: string; centerLat: number; centerLng: number }> = await db
+      .select({ name: zones.name, centerLat: zones.centerLat, centerLng: zones.centerLng })
+      .from(zones)
+      .catch(() => [] as Array<{ name: string; centerLat: number; centerLng: number }>);
+
+    const conditions: any[] = [];
     const lowerQ = q.toLowerCase();
     if (lowerQ) {
-      filtered = filtered.filter((p) =>
-        String(p.name || '').toLowerCase().includes(lowerQ) ||
-        String(p.address || '').toLowerCase().includes(lowerQ) ||
-        String(p.zoneName || '').toLowerCase().includes(lowerQ)
-      );
+      const likePattern = `%${lowerQ}%`;
+      const matchedZones = dbZones.filter((z) => z.name.toLowerCase().includes(lowerQ));
+      if (matchedZones.length > 0 && matchedZones.length <= 5) {
+        const zoneBoxes = matchedZones.map((z) =>
+          sql`(p.lat BETWEEN ${z.centerLat - 0.045} AND ${z.centerLat + 0.045} AND p.lng BETWEEN ${z.centerLng - 0.045} AND ${z.centerLng + 0.045})`
+        );
+        conditions.push(sql`(LOWER(p.name) LIKE ${likePattern} OR LOWER(COALESCE(p.address, '')) LIKE ${likePattern} OR ${sql.join(zoneBoxes, sql` OR `)})`);
+      } else {
+        conditions.push(sql`(LOWER(p.name) LIKE ${likePattern} OR LOWER(COALESCE(p.address, '')) LIKE ${likePattern})`);
+      }
     }
     if (category && category !== 'ALL') {
-      filtered = filtered.filter((p) =>
-        String(p.categories || '').toUpperCase().split(',').map((s) => s.trim()).includes(category)
-      );
+      conditions.push(sql`EXISTS (SELECT 1 FROM place_categories pc_f WHERE pc_f.place_id = p.id AND UPPER(pc_f.category) = ${category})`);
     }
     if (visibility === 'HIDDEN') {
-      filtered = filtered.filter((p) => p.isHidden === 1);
+      conditions.push(sql`p.is_hidden = 1`);
     } else if (visibility === 'VISIBLE') {
-      filtered = filtered.filter((p) => p.isHidden === 0);
+      conditions.push(sql`p.is_hidden = 0`);
     } else if (visibility === 'FEATURED') {
-      filtered = filtered.filter((p) => p.isFeatured === 1);
+      conditions.push(sql`p.is_featured = 1`);
     }
 
-    if (sort === 'rating') {
-      filtered = [...filtered].sort((a, b) => (b.rating || 0) - (a.rating || 0));
-    } else if (sort === 'reviews') {
-      filtered = [...filtered].sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
-    } else if (sort === 'overall') {
-      filtered = [...filtered].sort((a, b) => (b.overall || 0) - (a.overall || 0));
-    }
+    const whereClause = conditions.length > 0 ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
+    const orderSql =
+      sort === 'rating'
+        ? (sortOrder === 'asc' ? sql`COALESCE(p.rating, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(p.rating, 0) DESC, p.name COLLATE NOCASE ASC`)
+        : sort === 'reviews'
+        ? (sortOrder === 'asc' ? sql`COALESCE(p.review_count, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`)
+        : sort === 'overall'
+        ? (sortOrder === 'asc' ? sql`COALESCE(s.overall, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(s.overall, 0) DESC, p.name COLLATE NOCASE ASC`)
+        : sort === 'mandatoryCost'
+        ? (sortOrder === 'asc' ? sql`COALESCE(c.mandatory_cost, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(c.mandatory_cost, 0) DESC, p.name COLLATE NOCASE ASC`)
+        : (sortOrder === 'desc' ? sql`p.name COLLATE NOCASE DESC` : sql`p.name COLLATE NOCASE ASC`);
 
-    const total = filtered.length;
+    const countRows = await db.all(sql`SELECT COUNT(*) AS total FROM places p ${whereClause}`);
+    const total = Number((countRows as any[])[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
-    const start = (safePage - 1) * pageSize;
+    const offset = (safePage - 1) * pageSize;
+
+    const pageRows = await db.all(sql`
+      SELECT
+        p.id, p.name, p.address, p.lat, p.lng, p.rating, p.review_count AS reviewCount,
+        p.is_featured AS isFeatured, p.is_hidden AS isHidden, p.boost_factor AS boostFactor,
+        p.image_url AS imageUrl,
+        COALESCE(c.mandatory_cost, 0) AS mandatoryCost,
+        COALESCE(c.optional_cost_min, 0) AS optionalCostMin,
+        COALESCE(c.optional_cost_max, 0) AS optionalCostMax,
+        COALESCE(s.popularity, 0) AS popularity,
+        COALESCE(s.budget_friendliness, 0) AS budgetFriendliness,
+        COALESCE(s.overall, 0) AS overall
+      FROM places p
+      LEFT JOIN place_costs c ON c.place_id = p.id
+      LEFT JOIN place_scores s ON s.place_id = p.id
+      ${whereClause}
+      ORDER BY ${orderSql}
+      LIMIT ${pageSize} OFFSET ${offset}
+    `) as any[];
+
+    const pageIds = pageRows.map((r) => r.id);
+    const catMap = new Map<string, string[]>();
+    if (pageIds.length > 0) {
+      const catRows = await db
+        .select({ placeId: placeCategories.placeId, category: placeCategories.category })
+        .from(placeCategories)
+        .where(inArray(placeCategories.placeId, pageIds));
+      for (const cr of catRows) {
+        const list = catMap.get(cr.placeId) ?? [];
+        list.push(rCategoryToVibe(cr.category));
+        catMap.set(cr.placeId, list);
+      }
+    }
+
+    const COS_LAT_SQ = 0.894;
+    const items = pageRows.map((row) => {
+      let zoneName = 'Mumbai';
+      let minDistSq = Infinity;
+      for (const z of dbZones) {
+        const dLat = row.lat - z.centerLat;
+        const dLng = row.lng - z.centerLng;
+        const dSq = dLat * dLat + dLng * dLng * COS_LAT_SQ;
+        if (dSq < minDistSq) {
+          minDistSq = dSq;
+          zoneName = z.name;
+        }
+      }
+      return {
+        ...row,
+        isFeatured: row.isFeatured === 1 || row.isFeatured === true ? 1 : 0,
+        isHidden: row.isHidden === 1 || row.isHidden === true ? 1 : 0,
+        boostFactor: typeof row.boostFactor === 'number' ? row.boostFactor : 1.0,
+        categories: (catMap.get(row.id) ?? []).join(', '),
+        zoneName,
+      };
+    });
+
     return apiResponse.success({
-      items: filtered.slice(start, start + pageSize),
+      items,
       total,
       page: safePage,
       pageSize,

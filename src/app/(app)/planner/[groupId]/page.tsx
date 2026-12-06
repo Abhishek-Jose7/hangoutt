@@ -17,6 +17,63 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { PlannerSkeleton } from '@/components/shared/BasicSkeleton';
 import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 
+function DeadlineCountdownBadge({
+  votingStatus,
+  votingDeadline,
+  onExpired,
+}: {
+  votingStatus: 'OPEN' | 'CLOSED';
+  votingDeadline: string | null;
+  onExpired: () => void;
+}) {
+  const [nowTs, setNowTs] = useState(() => Date.now());
+  const onExpiredRef = React.useRef(onExpired);
+  useEffect(() => {
+    onExpiredRef.current = onExpired;
+  }, [onExpired]);
+
+  useEffect(() => {
+    if (votingStatus !== 'OPEN' || !votingDeadline) return;
+    const deadlineTime = new Date(votingDeadline).getTime();
+    let fired = deadlineTime <= Date.now();
+    if (fired) {
+      onExpiredRef.current();
+      return;
+    }
+    const iv = setInterval(() => {
+      const t = Date.now();
+      setNowTs(t);
+      if (deadlineTime <= t && !fired) {
+        fired = true;
+        clearInterval(iv);
+        onExpiredRef.current();
+      }
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [votingStatus, votingDeadline]);
+
+  if (votingStatus !== 'OPEN' || !votingDeadline) return null;
+  const remaining = new Date(votingDeadline).getTime() - nowTs;
+  const formatCountdown = (ms: number) => {
+    if (ms <= 0) return 'EXPIRED';
+    const s = Math.floor(ms / 1000);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (d > 0) return `${d}D ${h}H ${m}M`;
+    if (h > 0) return `${h}H ${m}M ${sec}S`;
+    return `${m}M ${sec}S`;
+  };
+
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[8px] px-4 py-2.5 border ${remaining <= 0 ? 'border-red-900/50 bg-red-950/45 text-red-500' : 'border-stone-800 bg-stone-950/50 text-neutral-300'}`}>
+      <Clock className="h-3.5 w-3.5 text-[#DC143C]" />
+      {remaining <= 0 ? 'LOCKING…' : `CLOSES IN ${formatCountdown(remaining)}`}
+    </span>
+  );
+}
+
 export default function PlannerPage() {
   const params = useParams();
   const groupId = params.groupId as string;
@@ -39,7 +96,6 @@ export default function PlannerPage() {
   const [isDeadlineOpen, setIsDeadlineOpen] = useState(false);
   const [deadlineInput, setDeadlineInput] = useState('');
   const [isSettingDeadline, setIsSettingDeadline] = useState(false);
-  const [nowTs, setNowTs] = useState(() => Date.now());
 
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [scrollIndex, setScrollIndex] = useState(0);
@@ -192,31 +248,23 @@ export default function PlannerPage() {
     loadData();
   }, [groupId]);
 
-  // Countdown ticker; when deadline crosses while OPEN, trigger server auto-lock.
-  useEffect(() => {
-    if (votingStatus !== 'OPEN' || !votingDeadline) return;
-    const iv = setInterval(() => {
-      const t = Date.now();
-      setNowTs(t);
-      if (new Date(votingDeadline).getTime() <= t) {
-        clearInterval(iv);
-        autoLockIfExpired(groupId).then(async (r) => {
-          if (r.success && r.data.locked) {
-            setVotingStatus('CLOSED');
-            const g = await getGroupDetailsAction(groupId);
-            if (g.success) setGroup(g.data.group);
-            toast.info('Voting deadline reached. Winning plan locked.');
-          }
-        }).catch(() => {});
+  const handleDeadlineExpired = React.useCallback(() => {
+    autoLockIfExpired(groupId).then(async (r) => {
+      if (r.success && r.data.locked) {
+        setVotingStatus('CLOSED');
+        const g = await getGroupDetailsAction(groupId);
+        if (g.success) setGroup(g.data.group);
+        toast.info('Voting deadline reached. Winning plan locked.');
       }
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [votingStatus, votingDeadline, groupId]);
+    }).catch(() => {});
+  }, [groupId]);
 
-  const handleSetDeadline = async () => {
+  const handleSetDeadline = async (overrideIso?: string | null) => {
     setIsSettingDeadline(true);
     try {
-      const iso = deadlineInput ? new Date(deadlineInput).toISOString() : null;
+      const iso = overrideIso !== undefined
+        ? overrideIso
+        : (deadlineInput ? new Date(deadlineInput).toISOString() : null);
       const res = await setVotingDeadline(groupId, iso);
       if (!res.success) {
         toast.error(res.error?.message || 'Failed to set deadline');
@@ -265,7 +313,22 @@ export default function PlannerPage() {
   };
 
   const handleVoteCast = async (planId: string) => {
+    if (isCasting || userVotedPlanId === planId) return;
+    const prevVotedPlanId = userVotedPlanId;
+    const prevVotes = votes;
+
+    // Optimistically reflect user's vote before awaiting server response
     setIsCasting(true);
+    setUserVotedPlanId(planId);
+    setVotes((current) => {
+      const next = { ...current };
+      if (prevVotedPlanId && next[prevVotedPlanId]) {
+        next[prevVotedPlanId] = Math.max(0, next[prevVotedPlanId] - 1);
+      }
+      next[planId] = (next[planId] || 0) + 1;
+      return next;
+    });
+
     try {
       const res = await createVote({
         groupId: groupId,
@@ -273,16 +336,17 @@ export default function PlannerPage() {
       });
 
       if (!res.success) {
+        setUserVotedPlanId(prevVotedPlanId);
+        setVotes(prevVotes);
         toast.error(res.error.message || 'Failed to submit vote');
-        setIsCasting(false);
         return;
       }
 
       toast.success('Vote cast successfully!');
-      setUserVotedPlanId(planId);
-
-      // Re-fetch tallies to ensure accuracy
-      const voteTalliesRes = await countVotes(groupId);
+      const [voteTalliesRes, groupRes] = await Promise.all([
+        countVotes(groupId),
+        getGroupDetailsAction(groupId),
+      ]);
       if (voteTalliesRes.success) {
         const tallies = voteTalliesRes.data.reduce((acc: any, t: any) => {
           acc[t.planId] = t.count;
@@ -290,14 +354,13 @@ export default function PlannerPage() {
         }, {});
         setVotes(tallies);
       }
-
-      // Check if group status updated (e.g. automatically finalized because all members voted)
-      const groupRes = await getGroupDetailsAction(groupId);
       if (groupRes.success) {
         setGroup(groupRes.data.group);
         setVotingStatus(groupRes.data.group.votingStatus);
       }
     } catch (_err) {
+      setUserVotedPlanId(prevVotedPlanId);
+      setVotes(prevVotes);
       toast.error('An error occurred submitting your vote.');
     } finally {
       setIsCasting(false);
@@ -375,20 +438,6 @@ export default function PlannerPage() {
   const selectedPlan = plans.find(p => p.id === activePlanId) || plans[0];
   const isWinningPlan = group.winningPlanId === selectedPlan.id;
 
-  const deadlineMs = votingDeadline ? new Date(votingDeadline).getTime() : null;
-  const deadlineRemaining = deadlineMs ? deadlineMs - nowTs : null;
-  const formatCountdown = (ms: number) => {
-    if (ms <= 0) return 'EXPIRED';
-    const s = Math.floor(ms / 1000);
-    const d = Math.floor(s / 86400);
-    const h = Math.floor((s % 86400) / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const sec = s % 60;
-    if (d > 0) return `${d}D ${h}H ${m}M`;
-    if (h > 0) return `${h}H ${m}M ${sec}S`;
-    return `${m}M ${sec}S`;
-  };
-
   return (
     <PageContainer
       title={group.name.toUpperCase()}
@@ -401,12 +450,11 @@ export default function PlannerPage() {
           >
             <ArrowLeft className="h-3.5 w-3.5 text-[#DC143C]" /> BACK TO WORKSPACE
           </Link>
-          {votingStatus === 'OPEN' && deadlineRemaining !== null && (
-            <span className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[8px] px-4 py-2.5 border ${deadlineRemaining <= 0 ? 'border-red-900/50 bg-red-950/45 text-red-500' : 'border-stone-800 bg-stone-950/50 text-neutral-300'}`}>
-              <Clock className="h-3.5 w-3.5 text-[#DC143C]" />
-              {deadlineRemaining <= 0 ? 'LOCKING…' : `CLOSES IN ${formatCountdown(deadlineRemaining)}`}
-            </span>
-          )}
+          <DeadlineCountdownBadge
+            votingStatus={votingStatus}
+            votingDeadline={votingDeadline}
+            onExpired={handleDeadlineExpired}
+          />
           {isAdmin && votingStatus === 'OPEN' && (
             <Button
               size="sm"
@@ -622,7 +670,7 @@ export default function PlannerPage() {
                   {/* Clean Horizontal Timeline pathway */}
                   <div className="bg-stone-900/25 border border-stone-900/60 p-2.5 rounded-[8px] mt-3 font-mono">
                     <div className="flex items-center justify-between w-full">
-                      {plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number) => {
+                      {[...(plan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number) => {
                         const transitMin = slot.travelToNextMinutes;
                         return (
                           <React.Fragment key={sIdx}>
@@ -865,7 +913,7 @@ export default function PlannerPage() {
 
                       {/* Timeline slots */}
                       <div className="relative border-l border-stone-900/60 pl-6 ml-3 space-y-6 font-mono text-xs">
-                        {plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, index: number) => {
+                        {[...(plan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, index: number) => {
                           return (
                             <div key={index} className="relative">
                               {/* Timeline point */}
@@ -1214,7 +1262,7 @@ export default function PlannerPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => { setDeadlineInput(''); handleSetDeadline(); }}
+                    onClick={() => { setDeadlineInput(''); void handleSetDeadline(null); }}
                     disabled={isSettingDeadline}
                     className="border-red-900/50 bg-red-950/45 text-red-500 hover:bg-red-950/80 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[8px] px-4 py-2.5"
                   >
@@ -1223,7 +1271,7 @@ export default function PlannerPage() {
                 )}
                 <Button
                   size="sm"
-                  onClick={handleSetDeadline}
+                  onClick={() => void handleSetDeadline()}
                   disabled={isSettingDeadline || !deadlineInput}
                   className="bg-[#DC143C] hover:bg-[#DC143C]/85 text-white text-[10px] font-mono font-bold uppercase tracking-widest rounded-[8px] px-4 py-2.5 flex items-center gap-1.5"
                 >
@@ -1544,7 +1592,7 @@ export default function PlannerPage() {
 
                 {/* Timeline slots */}
                 <div className="relative border-l border-stone-900/60 pl-6 ml-3 space-y-6 text-[10px]">
-                  {plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, index: number) => (
+                  {[...(plan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, index: number) => (
                     <div key={index} className="relative">
                       <span className="absolute -left-[35px] top-1.5 flex h-5 w-5 items-center justify-center rounded-[4px] bg-[#DC143C] text-[#0A0A0C] text-[9px] font-bold shadow-md">
                         {slot.slotOrder}

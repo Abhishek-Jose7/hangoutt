@@ -39,7 +39,9 @@ export const groups = sqliteTable('groups', {
   generationOptions: text('generation_options'), // JSON string list of selected options for Generate Again
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  creatorStatusIdx: index('groups_creator_status_idx').on(table.creatorId, table.status),
+}));
 
 // 3. Group Members Table
 export const groupMembers = sqliteTable('group_members', {
@@ -71,6 +73,8 @@ export const invites = sqliteTable('invites', {
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   groupIdx: index('invites_group_idx').on(table.groupId),
+  revokedIdx: index('invites_revoked_idx').on(table.revoked),
+  groupRevokedCreatedIdx: index('invites_group_revoked_created_idx').on(table.groupId, table.revoked, table.createdAt),
 }));
 
 // 5. Budgets Table
@@ -88,6 +92,7 @@ export const budgets = sqliteTable('budgets', {
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   uniqueGroupUserBudget: uniqueIndex('budgets_group_user_idx').on(table.groupId, table.userId),
+  userIdx: index('budgets_user_idx').on(table.userId),
 }));
 
 // 6. Locations Table
@@ -106,6 +111,7 @@ export const locations = sqliteTable('locations', {
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   uniqueGroupUserLocation: uniqueIndex('locations_group_user_idx').on(table.groupId, table.userId),
+  userIdx: index('locations_user_idx').on(table.userId),
 }));
 
 // 7. Venues Cache Table (for Ola Maps requests)
@@ -117,7 +123,9 @@ export const venuesCache = sqliteTable('venues_cache', {
   cacheKey: text('cache_key').notNull().unique(), // format: "{category}:{lat_2dp}:{lng_2dp}"
   data: text('data').notNull(), // JSON serialized venues string
   expiresAt: integer('expires_at').notNull(), // Unix timestamp
-});
+}, (table) => ({
+  expiresIdx: index('venues_cache_expires_idx').on(table.expiresAt),
+}));
 
 // 8. Experience Taxonomy & Catalog Tables
 export const experienceCategories = sqliteTable('experience_categories', {
@@ -161,14 +169,19 @@ export const experiences = sqliteTable('experiences', {
   firstSeen: text('first_seen').default(sql`CURRENT_TIMESTAMP`).notNull(), // Track discovery date
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  cityActiveEndIdx: index('experiences_city_active_end_idx').on(table.city, table.isActive, table.endDate),
+  activeTrendingIdx: index('experiences_active_trending_idx').on(table.isActive, table.trendingScore),
+}));
 
 export const experienceCache = sqliteTable('experience_cache', {
   id: text('id').primaryKey(), // UUID
   cacheKey: text('cache_key').notNull().unique(),
   payload: text('payload').notNull(), // JSON
   expiresAt: text('expires_at').notNull(),
-});
+}, (table) => ({
+  expiresIdx: index('experience_cache_expires_idx').on(table.expiresAt),
+}));
 
 // 9. Plans Table (Generated itineraries)
 export const plans = sqliteTable('plans', {
@@ -259,6 +272,9 @@ export const votes = sqliteTable('votes', {
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   uniqueGroupUserVote: uniqueIndex('votes_group_user_idx').on(table.groupId, table.userId),
+  planIdx: index('votes_plan_idx').on(table.planId),
+  userIdx: index('votes_user_idx').on(table.userId),
+  groupPlanIdx: index('votes_group_plan_idx').on(table.groupId, table.planId),
 }));
 
 // 12. Outing History Table (snapshots outlive deleted groups/plans; supports QUICK outings)
@@ -306,6 +322,7 @@ export const memberTravelMetrics = sqliteTable('member_travel_metrics', {
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
 }, (table) => ({
   planIdx: index('member_travel_metrics_plan_idx').on(table.planId),
+  userIdx: index('member_travel_metrics_user_idx').on(table.userId),
 }));
 
 // 14. Zones Table
@@ -347,6 +364,7 @@ export const places = sqliteTable('places', {
   imageUrlIdx: index('places_image_url_idx').on(table.imageUrl),
   sourcePlaceIdIdx: index('places_source_place_id_idx').on(table.sourcePlaceId),
   geoVisibilityIdx: index('places_geo_visibility_idx').on(table.isHidden, table.businessStatus, table.lat, table.lng),
+  featuredReviewsIdx: index('places_featured_reviews_idx').on(table.isHidden, table.businessStatus, table.isFeatured, table.reviewCount),
 }));
 
 // 16. Place Categories Table
@@ -399,7 +417,9 @@ export const rankingMetrics = sqliteTable('ranking_metrics', {
   timesViewed: integer('times_viewed').default(0).notNull(),
   timesVoted: integer('times_voted').default(0).notNull(),
   timesWon: integer('times_won').default(0).notNull(),
-});
+}, (table) => ({
+  timesGenIdx: index('ranking_metrics_times_gen_idx').on(table.timesGenerated),
+}));
 
 // 21. Zone Fallbacks Table
 export const zoneFallbacks = sqliteTable('zone_fallbacks', {
@@ -415,7 +435,9 @@ export const zoneFallbacks = sqliteTable('zone_fallbacks', {
   optionalCostMax: integer('optional_cost_max').notNull(),
   address: text('address'),
   rating: real('rating'),
-});
+}, (table) => ({
+  zoneIdx: index('zone_fallbacks_zone_idx').on(table.zoneName),
+}));
 
 // 22. Featured Places Table
 export const featuredPlaces = sqliteTable('featured_places', {
@@ -437,7 +459,9 @@ export const featuredExperiences = sqliteTable('featured_experiences', {
   score: real('score').default(0.0).notNull(),
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+}, (table) => ({
+  expIdx: index('featured_experiences_exp_idx').on(table.experienceId),
+}));
 
 // 24. Zone Coverage Table (materialized coverage matrix — recomputed nightly + after discovery)
 export const zoneCoverage = sqliteTable('zone_coverage', {
@@ -535,6 +559,7 @@ export const itineraryCache = sqliteTable('itinerary_cache', {
 }, (table) => ({
   expiresIdx: index('itinerary_cache_expires_idx').on(table.expiresAt),
   versionIdx: index('itinerary_cache_version_idx').on(table.plannerVersion),
+  groupIdx: index('itinerary_cache_group_idx').on(table.groupId),
 }));
 
 // 30. Rate limit windows — sliding-window counters per (subject, operation).
@@ -552,6 +577,7 @@ export const rateLimitWindows = sqliteTable('rate_limit_windows', {
   lookupIdx: uniqueIndex('rate_limit_unique_idx').on(
     table.subjectKind, table.subjectId, table.operation, table.windowStartUnix, table.windowSizeSec
   ),
+  startIdx: index('rate_limit_windows_start_idx').on(table.windowStartUnix),
 }));
 
 // 31. Inflight requests — DB-backed single-flight guard for cross-process
@@ -584,6 +610,8 @@ export const costLedger = sqliteTable('cost_ledger', {
   groupIdx: index('cost_ledger_group_idx').on(table.groupId),
   atIdx: index('cost_ledger_at_idx').on(table.at),
   operationIdx: index('cost_ledger_operation_idx').on(table.operation),
+  atUserIdx: index('cost_ledger_at_user_idx').on(table.at, table.userId),
+  atOpProvIdx: index('cost_ledger_at_op_prov_idx').on(table.at, table.operation, table.provider),
 }));
 
 // 33. Usage daily rollup — pre-aggregated metrics per (day, subjectKind, subjectId).

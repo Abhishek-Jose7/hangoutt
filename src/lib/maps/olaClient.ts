@@ -21,9 +21,12 @@ export async function fetchOlaMaps<T>(endpoint: string, options: RequestInit = {
 
   try {
     const startTime = Date.now();
+    const timeoutSignal = AbortSignal.timeout(8_000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
     const res = await fetch(url, {
       ...options,
       headers,
+      signal,
     });
     const duration = Date.now() - startTime;
 

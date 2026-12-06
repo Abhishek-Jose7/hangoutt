@@ -2,14 +2,16 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { UserButton, useUser } from '@clerk/nextjs';
 import { Plus, LogIn, Clock, Users, Database, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import CreateGroupDialog from './CreateGroupDialog';
-import JoinGroupDialog from './JoinGroupDialog';
 import { checkIsAdminAction } from '@/actions/admin';
+
+const CreateGroupDialog = dynamic(() => import('./CreateGroupDialog'), { ssr: false });
+const JoinGroupDialog = dynamic(() => import('./JoinGroupDialog'), { ssr: false });
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -25,7 +27,7 @@ export default function Navbar() {
       .then((res) => {
         if (!cancelled && res.success) setIsAdmin(Boolean(res.data.isAdmin));
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -43,7 +45,7 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-white/10 bg-[#0A0A0C]/92 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        
+
         {/* Logo */}
         <div className="flex items-center gap-8">
           <Link href="/" className="flex items-center gap-2">
@@ -51,7 +53,7 @@ export default function Navbar() {
               HANG<span className="text-[#DC143C] font-serif-display lowercase italic font-normal">out</span>
             </span>
           </Link>
-          
+
           {/* Navigation Links */}
           <nav className="hidden md:flex items-center gap-3">
             {navItems.map((item) => {
@@ -62,9 +64,9 @@ export default function Navbar() {
                   href={item.href}
                   className={cn(
                     "text-[10px] uppercase tracking-[0.12em] font-bold transition-all py-2 px-3 rounded-[7px] flex items-center gap-2",
-                    isActive 
-                    ? "bg-[#DC143C]/10 text-[#ff6b7e] border border-[#DC143C]/30"
-                    : "text-neutral-400 hover:bg-white/5 hover:text-white"
+                    isActive
+                      ? "bg-[#DC143C]/10 text-[#ff6b7e] border border-[#DC143C]/30"
+                      : "text-neutral-400 hover:bg-white/5 hover:text-white"
                   )}
                 >
                   <item.icon className="h-3.5 w-3.5" />
@@ -74,7 +76,7 @@ export default function Navbar() {
             })}
           </nav>
         </div>
-        
+
         {/* Actions & User profile */}
         <div className="flex items-center gap-3">
           <Button
@@ -85,7 +87,7 @@ export default function Navbar() {
             <Plus className="h-3.5 w-3.5" />
             New Group
           </Button>
-          
+
           <Button
             onClick={() => setIsJoinOpen(true)}
             size="sm"
@@ -97,7 +99,7 @@ export default function Navbar() {
           </Button>
 
           <div className="pl-2 border-l border-white/10">
-            <UserButton 
+            <UserButton
               appearance={{
                 elements: {
                   userButtonAvatarBox: 'w-8.5 h-8.5 border border-white/15 rounded-[8px] overflow-hidden',
@@ -108,9 +110,9 @@ export default function Navbar() {
         </div>
       </div>
 
-      {/* Global Modals */}
-      <CreateGroupDialog isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
-      <JoinGroupDialog isOpen={isJoinOpen} onClose={() => setIsJoinOpen(false)} />
+      {/* Lazy-mounted global modals */}
+      {isCreateOpen && <CreateGroupDialog isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />}
+      {isJoinOpen && <JoinGroupDialog isOpen={isJoinOpen} onClose={() => setIsJoinOpen(false)} />}
     </header>
   );
 }

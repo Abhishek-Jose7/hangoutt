@@ -672,6 +672,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-05T20:48:06.735Z"
+    },
+    {
+      "id": "cfbc3bfd-abcd-46e1-a30c-af3b7d3c126c",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "oyyhoyee",
+      "progress": 0,
+      "files_touched": "[\".env.example\",\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"local.db\",\"src/app/(app)/groups/[id]/page.tsx\",\"src/app/(app)/quick-plan/page.tsx\",\"src/app/api/itinerary/generate/route.ts\",\"src/app/layout.tsx\",\"src/components/Map.tsx\",\"src/components/shared/CreateGroupDialog.tsx\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-06T05:57:25.807Z"
     }
   ]
 }

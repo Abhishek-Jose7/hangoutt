@@ -107,15 +107,17 @@ export function OutingFeedback({ historyId, groupId, planId, slots }: OutingFeed
       wouldVisitAgain: venueRatings[s.placeId!]?.wouldVisitAgain ?? false,
     }));
 
+    // Optimistic confirmation before awaiting server round-trip
+    setSubmitted(true);
+    toast.success('Thanks! Your feedback improves future recommendations.');
+
     startTransition(async () => {
       const res = await submitOutingFeedback(historyId, groupId, planId, {
         overallRating, travelRating, favoriteSlotId, venueRatings: vr,
       });
       if (res?.success === false) {
+        setSubmitted(false);
         toast.error('Could not save feedback. Try again.');
-      } else {
-        setSubmitted(true);
-        toast.success('Thanks! Your feedback improves future recommendations.');
       }
     });
   }

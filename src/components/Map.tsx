@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
+import { preconnect } from 'react-dom';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -53,7 +54,7 @@ interface MapProps {
   className?: string;
 }
 
-export default function Map({
+function Map({
   center = [72.8777, 19.076],
   zoom = 11,
   height = '500px',
@@ -62,6 +63,7 @@ export default function Map({
   onMarkerClick,
   className = '',
 }: MapProps) {
+  preconnect('https://services.arcgisonline.com', { crossOrigin: 'anonymous' });
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<maplibregl.Map | null>(null);
   const activeMarkersRef = useRef<maplibregl.Marker[]>([]);
@@ -69,6 +71,7 @@ export default function Map({
   const [lng, lat] = center;
   const initialCenterRef = useRef<[number, number]>([lng, lat]);
   const initialZoomRef = useRef<number>(zoom);
+  const lastCameraRef = useRef<{ lng: number; lat: number; zoom: number }>({ lng, lat, zoom });
 
   useEffect(() => {
     onMarkerClickRef.current = onMarkerClick;
@@ -88,8 +91,8 @@ export default function Map({
           type: 'raster',
           // ArcGIS MapServer raster tiles use {z}/{y}/{x} order and peak at zoom 16 in MMR;
           // capping source maxzoom at 16 lets MapLibre overzoom cleanly up to maxZoom 18.
+          // Single fast edge host (`services.arcgisonline.com`) maximizes HTTP/2 multiplexing.
           tiles: [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
             'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
           ],
           tileSize: 256,
@@ -100,7 +103,6 @@ export default function Map({
           type: 'raster',
           tiles: [
             'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-            'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
           ],
           tileSize: 256,
           maxzoom: 16,
@@ -134,6 +136,8 @@ export default function Map({
       ],
     };
 
+    maplibregl.setMaxParallelImageRequests(24);
+
     const map = new maplibregl.Map({
       container,
       cooperativeGestures: true,
@@ -142,6 +146,11 @@ export default function Map({
       zoom: initialZoomRef.current,
       minZoom: 9,
       maxZoom: 18,
+      pitchWithRotate: false,
+      dragRotate: false,
+      touchPitch: false,
+      renderWorldCopies: false,
+      refreshExpiredTiles: false,
       fadeDuration: 0,
       attributionControl: { compact: true },
     });
@@ -160,14 +169,23 @@ export default function Map({
     };
   }, []);
 
-  // Fly/pan to center when center or zoom changes
+  // Fly/pan smoothly when camera coordinates actually change after mount
   useEffect(() => {
     const map = mapInstance.current;
     if (!map) return;
+    const prev = lastCameraRef.current;
+    if (
+      Math.abs(prev.lng - lng) < 1e-6 &&
+      Math.abs(prev.lat - lat) < 1e-6 &&
+      Math.abs(prev.zoom - zoom) < 1e-4
+    ) {
+      return;
+    }
+    lastCameraRef.current = { lng, lat, zoom };
     map.easeTo({
       center: [lng, lat],
       zoom: zoom,
-      duration: 1200,
+      duration: 650,
     });
   }, [lng, lat, zoom]);
 
@@ -184,19 +202,26 @@ export default function Map({
     markers.forEach((markerData) => {
       const el = document.createElement('div');
       el.className = 'custom-marker-wrapper';
+      el.style.width = markerData.isActive ? '32px' : '24px';
+      el.style.height = markerData.isActive ? '32px' : '24px';
+      el.style.display = 'flex';
+      el.style.alignItems = 'center';
+      el.style.justifyContent = 'center';
+      el.style.cursor = markerData.isActive ? 'default' : 'pointer';
 
       if (markerData.isActive) {
+        // Exact even integer sizes (32 / 16 / 10) share the exact (16, 16) center with no translate() collision.
         el.innerHTML = `
-          <div style="position: relative; width: 24px; height: 24px; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;">
-            <div style="position: absolute; width: 20px; height: 20px; border-radius: 50%; border: 1px solid #DC143C; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; opacity: 0.75; top: 50%; left: 50%; transform: translate(-50%, -50%);"></div>
-            <div style="width: 10px; height: 10px; border-radius: 50%; background-color: #DC143C; border: 2px solid #0D0A08; box-shadow: 0 0 5px #DC143C;"></div>
-          </div>
+          <span style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
+            <span style="position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; border: 1px solid #DC143C; transform-origin: center center; animation: marker-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite; will-change: transform, opacity; pointer-events: none;"></span>
+            <span style="position: relative; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; background-color: #DC143C; border: 2px solid #0D0A08; box-shadow: 0 0 6px #DC143C;"></span>
+          </span>
         `;
       } else {
         el.innerHTML = `
-          <div style="position: relative; width: 24px; height: 24px; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; cursor: pointer;">
-            <div style="width: 14px; height: 14px; border-radius: 50%; background-color: #00E5A0; border: 2.5px solid #0D0A08; box-shadow: 0 0 6px #00E5A0;"></div>
-          </div>
+          <span style="position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;">
+            <span style="width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; background-color: #00E5A0; border: 2.5px solid #0D0A08; box-shadow: 0 0 6px #00E5A0;"></span>
+          </span>
         `;
       }
 
@@ -204,7 +229,7 @@ export default function Map({
         onMarkerClickRef.current?.(markerData.id);
       });
 
-      const mapMarker = new maplibregl.Marker({ element: el })
+      const mapMarker = new maplibregl.Marker({ element: el, anchor: 'center' })
         .setLngLat(markerData.lngLat)
         .addTo(map);
 
@@ -229,7 +254,9 @@ export default function Map({
     <div
       ref={mapContainer}
       className={`relative w-full h-full ${className}`}
-      style={{ width, height }}
+      style={{ width, height, backgroundColor: '#0D0A08' }}
     />
   );
 }
+
+export default memo(Map);

@@ -55,25 +55,24 @@ export const budgetRepository = {
   },
 
   async getGroupBudgetSummary(groupId: string): Promise<BudgetSummary> {
-    // 1. Fetch aggregate metrics of submitted budgets
-    const aggregateResult = await db
-      .select({
-        min: sql`MIN(${budgets.maxBudget})`,
-        avg: sql`AVG(${budgets.maxBudget})`,
-        max: sql`MAX(${budgets.maxBudget})`,
-        total: sql`SUM(${budgets.maxBudget})`,
-        submittedCount: sql`COUNT(${budgets.userId})`,
-      })
-      .from(budgets)
-      .where(eq(budgets.groupId, groupId));
-
-    // 2. Fetch total member count
-    const memberCountResult = await db
-      .select({
-        count: sql`COUNT(${groupMembers.userId})`,
-      })
-      .from(groupMembers)
-      .where(eq(groupMembers.groupId, groupId));
+    const [aggregateResult, memberCountResult] = await Promise.all([
+      db
+        .select({
+          min: sql`MIN(${budgets.maxBudget})`,
+          avg: sql`AVG(${budgets.maxBudget})`,
+          max: sql`MAX(${budgets.maxBudget})`,
+          total: sql`SUM(${budgets.maxBudget})`,
+          submittedCount: sql`COUNT(${budgets.userId})`,
+        })
+        .from(budgets)
+        .where(eq(budgets.groupId, groupId)),
+      db
+        .select({
+          count: sql`COUNT(${groupMembers.userId})`,
+        })
+        .from(groupMembers)
+        .where(eq(groupMembers.groupId, groupId)),
+    ]);
 
     const agg = aggregateResult[0] || {};
     const totalMembers = Number(memberCountResult[0]?.count || 0);

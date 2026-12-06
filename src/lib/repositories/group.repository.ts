@@ -85,5 +85,28 @@ export const groupRepository = {
 
     return result.map((r: any) => r.group);
   },
+
+  // Returns user groups with memberCount in a single aggregated query (eliminates N+1 queries)
+  async getUserGroupsWithMemberCount(userId: string): Promise<(Group & { memberCount: number })[]> {
+    const rows = await db
+      .select({
+        group: groups,
+        memberCount: sql<number>`(SELECT COUNT(*) FROM group_members gm_all WHERE gm_all.group_id = ${groups.id})`,
+      })
+      .from(groups)
+      .innerJoin(groupMembers, eq(groups.id, groupMembers.groupId))
+      .where(
+        and(
+          eq(groupMembers.userId, userId),
+          sql`${groups.status} != 'DELETED'`
+        )
+      )
+      .orderBy(sql`${groups.updatedAt} DESC`);
+
+    return rows.map((r: any) => ({
+      ...r.group,
+      memberCount: Number(r.memberCount || 1),
+    }));
+  },
 };
 export type GroupRepository = typeof groupRepository;

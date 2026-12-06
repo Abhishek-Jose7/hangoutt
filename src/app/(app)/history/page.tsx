@@ -1,36 +1,81 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import PageContainer from '@/components/shared/PageContainer';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Calendar, Users, DollarSign, Clock, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Calendar, Users, DollarSign, Clock } from 'lucide-react';
 import { getUserHistoryAction } from '@/actions/groups';
 import { toast } from 'sonner';
 import { HistoryCardSkeleton } from '@/components/shared/BasicSkeleton';
 
+const PAGE_SIZE = 20;
+
 export default function HistoryPage() {
   const [historyEntries, setHistoryEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadHistory() {
       try {
-        const res = await getUserHistoryAction();
+        const res = await getUserHistoryAction(PAGE_SIZE, 0);
+        if (cancelled) return;
         if (res.success) {
           setHistoryEntries(res.data);
+          setHasMore(res.data.length >= PAGE_SIZE);
         } else {
           toast.error(res.error.message || 'Failed to load history');
         }
       } catch (err) {
-        console.error(err);
-        toast.error('An error occurred loading outing history.');
+        if (!cancelled) {
+          console.error(err);
+          toast.error('An error occurred loading outing history.');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     loadHistory();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const loadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await getUserHistoryAction(PAGE_SIZE, historyEntries.length);
+      if (res.success) {
+        setHistoryEntries((prev) => [...prev, ...res.data]);
+        setHasMore(res.data.length >= PAGE_SIZE);
+      }
+    } catch {
+      toast.error('Failed to load older history.');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const parsedEntries = useMemo(
+    () =>
+      historyEntries.map((entry) => {
+        let venues: any[] = [];
+        let participants: any[] = [];
+        try {
+          venues = typeof entry.venuesJson === 'string' ? JSON.parse(entry.venuesJson) : (entry.venuesJson || []);
+          participants = typeof entry.participantsJson === 'string' ? JSON.parse(entry.participantsJson) : (entry.participantsJson || []);
+        } catch (e) {
+          console.error('Failed to parse history JSON data', e);
+        }
+        return { ...entry, parsedVenues: venues, parsedParticipants: participants };
+      }),
+    [historyEntries]
+  );
 
   return (
     <PageContainer
@@ -43,20 +88,14 @@ export default function HistoryPage() {
             <HistoryCardSkeleton />
             <HistoryCardSkeleton />
           </div>
-        ) : historyEntries.length > 0 ? (
+        ) : parsedEntries.length > 0 ? (
           <div className="space-y-4 max-w-3xl">
-            {historyEntries.map((entry) => {
-              let venues: string[] = [];
-              let participants: string[] = [];
-              try {
-                venues = typeof entry.venuesJson === 'string' ? JSON.parse(entry.venuesJson) : (entry.venuesJson || []);
-                participants = typeof entry.participantsJson === 'string' ? JSON.parse(entry.participantsJson) : (entry.participantsJson || []);
-              } catch (e) {
-                console.error('Failed to parse history JSON data', e);
-              }
+            {parsedEntries.map((entry) => {
+              const venues = entry.parsedVenues;
+              const participants = entry.parsedParticipants;
               
               return (
-                <Card key={entry.id} className="border border-stone-900/60 rounded-[12px] bg-stone-950/45 shadow-lg hover:border-[#DC143C]/30 hover:bg-stone-950/85 transition-all duration-300">
+                <Card key={entry.id} style={{ contentVisibility: 'auto', containIntrinsicSize: '200px' }} className="border border-stone-900/60 rounded-[12px] bg-stone-950/45 shadow-lg hover:border-[#DC143C]/30 hover:bg-stone-950/85 transition-all duration-300">
                   <CardHeader className="pb-3">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                       <div>
@@ -110,6 +149,19 @@ export default function HistoryPage() {
                 </Card>
               );
             })}
+            {hasMore && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                  className="border-stone-850 bg-stone-950/60 hover:bg-stone-900 text-neutral-300 text-[10px] font-mono uppercase tracking-widest"
+                >
+                  {loadingMore ? 'Loading...' : 'Load Older Outings'}
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="text-center py-20 bg-stone-950/20 rounded-[12px] border border-stone-900/60 max-w-3xl backdrop-blur-md">

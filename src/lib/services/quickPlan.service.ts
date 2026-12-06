@@ -227,6 +227,7 @@ async function resolveLocation(input: QuickPlanInput): Promise<{
   if (catalogMatch) {
     return {
       area: { lat: catalogMatch.lat, lng: catalogMatch.lng, name: catalogMatch.name, radiusKm },
+      prefetchedVenues: nearby,
       requiredVenueId: catalogMatch.id,
       requiredVenueName: catalogMatch.name,
       requiredVenueMatched: true,

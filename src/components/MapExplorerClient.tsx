@@ -1,18 +1,8 @@
 'use client';
 
-import dynamic from 'next/dynamic';
-import { useState } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { MapPin } from 'lucide-react';
-
-const Map = dynamic(() => import('@/components/Map'), {
-  ssr: false,
-  loading: () => (
-    <div className="w-full h-[540px] flex flex-col items-center justify-center bg-stone-950 border border-stone-850 rounded-xl">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#DC143C] mb-2" />
-      <span className="text-stone-500 font-mono text-[10px] uppercase tracking-widest">Loading Interactive Map...</span>
-    </div>
-  ),
-});
+import Map from '@/components/Map';
 
 export interface CatalogMapVenue {
   id: string;
@@ -26,19 +16,32 @@ export interface CatalogMapVenue {
 
 export default function MapExplorerClient({ venues }: { venues: CatalogMapVenue[] }) {
   const [selectedId, setSelectedId] = useState<string>(venues[0]?.id ?? '');
-  const activeVenue = venues.find((v) => v.id === selectedId) ?? venues[0] ?? null;
+  const activeVenue = useMemo(
+    () => venues.find((v) => v.id === selectedId) ?? venues[0] ?? null,
+    [venues, selectedId]
+  );
 
-  const markers = [
-    { id: 'mmr-center', lngLat: [72.8777, 19.0760] as [number, number], popupText: 'Mumbai Metropolitan Center', isActive: false },
-    ...venues.map((v) => ({
-      id: v.id,
-      lngLat: [v.lng, v.lat] as [number, number],
-      popupText: `${v.name} (${v.category})${v.rating ? ` ★ ${v.rating}` : ''}`,
-      isActive: v.id === activeVenue?.id,
-    })),
-  ];
+  const markers = useMemo(
+    () => [
+      { id: 'mmr-center', lngLat: [72.8777, 19.0760] as [number, number], popupText: 'Mumbai Metropolitan Center', isActive: false },
+      ...venues.map((v) => ({
+        id: v.id,
+        lngLat: [v.lng, v.lat] as [number, number],
+        popupText: `${v.name} (${v.category})${v.rating ? ` ★ ${v.rating}` : ''}`,
+        isActive: v.id === activeVenue?.id,
+      })),
+    ],
+    [venues, activeVenue?.id]
+  );
 
-  const center: [number, number] = activeVenue ? [activeVenue.lng, activeVenue.lat] : [72.8777, 19.076];
+  const center = useMemo<[number, number]>(
+    () => (activeVenue ? [activeVenue.lng, activeVenue.lat] : [72.8777, 19.076]),
+    [activeVenue]
+  );
+
+  const handleMarkerClick = useCallback((id: string) => {
+    if (id !== 'mmr-center') setSelectedId(id);
+  }, []);
 
   return (
     <div className="flex flex-col gap-6">
@@ -49,9 +52,7 @@ export default function MapExplorerClient({ venues }: { venues: CatalogMapVenue[
           height="100%"
           width="100%"
           markers={markers}
-          onMarkerClick={(id) => {
-            if (id !== 'mmr-center') setSelectedId(id);
-          }}
+          onMarkerClick={handleMarkerClick}
         />
       </div>
 

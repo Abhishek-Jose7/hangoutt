@@ -226,6 +226,18 @@
   100% { top: 100%; }
 }
 
+@keyframes marker-ping {
+  0% {
+    transform: scale(0.875);
+    opacity: 0.9;
+  }
+  75%,
+  100% {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
 .active-glow {
   box-shadow: 0 0 15px rgba(220, 20, 60, 0.4);
 }

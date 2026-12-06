@@ -10,7 +10,12 @@ type Env = {
 
 type D1Database = {
   prepare(query: string): D1PreparedStatement;
-  batch(statements: D1PreparedStatement[]): Promise<unknown[]>;
+  batch(statements: D1PreparedStatement[]): Promise<Array<{ results?: any[] }>>;
+};
+
+type WorkerExecutionContext = {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException?: () => void;
 };
 
 type D1PreparedStatement = {
@@ -299,6 +304,8 @@ async function listGroups(request: Request, env: Env) {
       { status: 422, headers: corsHeaders(env) }
     );
   }
+  const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+  const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
 
   const results = await env.DB
     .prepare(
@@ -329,9 +336,10 @@ async function listGroups(request: Request, env: Env) {
        INNER JOIN users u_self ON u_self.id = gm_self.user_id
        WHERE u_self.clerk_id = ? AND g.status != 'DELETED'
        GROUP BY g.id
-       ORDER BY g.updated_at DESC`
+       ORDER BY g.updated_at DESC
+       LIMIT ? OFFSET ?`
     )
-    .bind(clerkId)
+    .bind(clerkId, limit, offset)
     .all();
 
   return json({ success: true, data: results.results || [] }, { headers: corsHeaders(env) });
@@ -428,8 +436,8 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
       )
       .bind(groupId)
       .all(),
-    env.DB.prepare(`SELECT * FROM budgets WHERE group_id = ?`).bind(groupId).all(),
-    env.DB.prepare(`SELECT * FROM locations WHERE group_id = ?`).bind(groupId).all(),
+    env.DB.prepare(`SELECT user_id, max_budget, travel_included FROM budgets WHERE group_id = ?`).bind(groupId).all(),
+    env.DB.prepare(`SELECT id, user_id, lat, lng, location_name FROM locations WHERE group_id = ?`).bind(groupId).all(),
   ]);
 
   const members = (membersRes.results || []) as Array<{
@@ -1141,11 +1149,10 @@ async function savePlans(request: Request, env: Env, groupId: string) {
   const statements = [];
 
   if (oldPlanIds.length > 0) {
-    for (const planId of oldPlanIds) {
-      statements.push(env.DB.prepare(`DELETE FROM member_travel_metrics WHERE plan_id = ?`).bind(planId));
-      statements.push(env.DB.prepare(`DELETE FROM plan_slots WHERE plan_id = ?`).bind(planId));
-      statements.push(env.DB.prepare(`DELETE FROM votes WHERE plan_id = ?`).bind(planId));
-    }
+    const placeholders = oldPlanIds.map(() => '?').join(', ');
+    statements.push(env.DB.prepare(`DELETE FROM member_travel_metrics WHERE plan_id IN (${placeholders})`).bind(...oldPlanIds));
+    statements.push(env.DB.prepare(`DELETE FROM plan_slots WHERE plan_id IN (${placeholders})`).bind(...oldPlanIds));
+    statements.push(env.DB.prepare(`DELETE FROM votes WHERE plan_id IN (${placeholders})`).bind(...oldPlanIds));
   }
   statements.push(env.DB.prepare(`DELETE FROM plans WHERE group_id = ?`).bind(groupId));
 
@@ -1330,39 +1337,40 @@ async function getPlans(request: Request, env: Env, groupId: string) {
   }
 
   const planIds = groupPlans.map(p => p.id).slice(0, 90);
+  const placeholders = planIds.map(() => '?').join(', ');
 
-  // Fetch slots
-  const slotsRes = await env.DB.prepare(
-    `SELECT 
-      id, plan_id AS planId, slot_order AS slotOrder, venue_id AS venueId,
-      experience_id AS experienceId, venue_name AS venueName, name, category,
-      arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
-      travel_to_next_minutes AS travelToNextMinutes, estimated_cost_per_head AS estimatedCostPerHead, note,
-      travel_to_next_cost AS travelToNextCost, image_url AS imageUrl, link
-     FROM plan_slots
-     WHERE plan_id IN (${planIds.map(() => '?').join(', ')})
-     ORDER BY slot_order`
-  ).bind(...planIds).all<any>();
+  // Batch slots & travel metrics in a single D1 round-trip
+  const [slotsRes, travelsRes] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT 
+        id, plan_id AS planId, slot_order AS slotOrder, venue_id AS venueId,
+        experience_id AS experienceId, venue_name AS venueName, name, category,
+        arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
+        travel_to_next_minutes AS travelToNextMinutes, estimated_cost_per_head AS estimatedCostPerHead, note,
+        travel_to_next_cost AS travelToNextCost, image_url AS imageUrl, link
+       FROM plan_slots
+       WHERE plan_id IN (${placeholders})
+       ORDER BY slot_order`
+    ).bind(...planIds),
+    env.DB.prepare(
+      `SELECT 
+        id, plan_id AS planId, user_id AS userId, train_time AS trainTime,
+        train_cost AS trainCost, cab_time AS cabTime, cab_cost AS cabCost, walk_time AS walkTime,
+        auto_time AS autoTime, auto_cost AS autoCost, total_time AS totalTime, total_cost AS totalCost,
+        created_at AS createdAt
+       FROM member_travel_metrics
+       WHERE plan_id IN (${placeholders})`
+    ).bind(...planIds),
+  ]);
 
-  const slots = slotsRes.results || [];
+  const slots = (slotsRes.results || []) as any[];
   const slotsMap = slots.reduce((acc, slot) => {
     if (!acc[slot.planId]) acc[slot.planId] = [];
     acc[slot.planId].push(slot);
     return acc;
   }, {} as Record<string, any[]>);
 
-  // Fetch travel metrics
-  const travelsRes = await env.DB.prepare(
-    `SELECT 
-      id, plan_id AS planId, user_id AS userId, train_time AS trainTime,
-      train_cost AS trainCost, cab_time AS cabTime, cab_cost AS cabCost, walk_time AS walkTime,
-      auto_time AS autoTime, auto_cost AS autoCost, total_time AS totalTime, total_cost AS totalCost,
-      created_at AS createdAt
-     FROM member_travel_metrics
-     WHERE plan_id IN (${planIds.map(() => '?').join(', ')})`
-  ).bind(...planIds).all<any>();
-
-  const travels = travelsRes.results || [];
+  const travels = (travelsRes.results || []) as any[];
   const travelsMap = travels.reduce((acc, t) => {
     if (!acc[t.planId]) acc[t.planId] = [];
     acc[t.planId].push(t);
@@ -1391,45 +1399,63 @@ async function getPlans(request: Request, env: Env, groupId: string) {
   return json({ success: true, data }, { headers: corsHeaders(env) });
 }
 
-// Public, unauthenticated: single plan for share links. No metrics writes.
-async function getSharedPlan(request: Request, env: Env, planId: string) {
-  const plan = await env.DB.prepare(
-    `SELECT
-      p.id, p.group_id AS groupId, p.name, p.tagline, p.meetup_zone AS meetupZone,
-      p.budget_tier AS budgetTier, p.total_estimated_cost_per_head AS totalEstimatedCostPerHead,
-      p.total_duration_minutes AS totalDurationMinutes, p.why_recommended AS whyRecommended,
-      g.name AS groupName, g.outing_date AS outingDate, g.outing_time AS outingTime
-     FROM plans p
-     INNER JOIN groups g ON g.id = p.group_id
-     WHERE p.id = ?`
-  ).bind(planId).first<any>();
+// Public, unauthenticated: single plan for share links. Edge-cached via caches.default.
+async function getSharedPlan(request: Request, env: Env, planId: string, ctx?: WorkerExecutionContext) {
+  const edgeCache = typeof caches !== 'undefined' ? (caches as any).default : null;
+  const cacheKeyReq = new Request(request.url, { method: 'GET' });
+  if (edgeCache) {
+    const hit = await edgeCache.match(cacheKeyReq);
+    if (hit) return hit;
+  }
 
+  const [planRes, slotsRes] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT
+        p.id, p.group_id AS groupId, p.name, p.tagline, p.meetup_zone AS meetupZone,
+        p.budget_tier AS budgetTier, p.total_estimated_cost_per_head AS totalEstimatedCostPerHead,
+        p.total_duration_minutes AS totalDurationMinutes, p.why_recommended AS whyRecommended,
+        g.name AS groupName, g.outing_date AS outingDate, g.outing_time AS outingTime
+       FROM plans p
+       INNER JOIN groups g ON g.id = p.group_id
+       WHERE p.id = ?`
+    ).bind(planId),
+    env.DB.prepare(
+      `SELECT
+        slot_order AS slotOrder, venue_id AS venueId, venue_name AS venueName, name, category,
+        arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
+        estimated_cost_per_head AS estimatedCostPerHead, note, image_url AS imageUrl, link
+       FROM plan_slots
+       WHERE plan_id = ?
+       ORDER BY slot_order`
+    ).bind(planId),
+  ]);
+
+  const plan = (planRes.results || [])[0] as any;
   if (!plan) {
     return json({ success: false, error: { code: 'NOT_FOUND', message: 'Plan not found.' } }, { status: 404, headers: corsHeaders(env) });
   }
-
-  const slotsRes = await env.DB.prepare(
-    `SELECT
-      slot_order AS slotOrder, venue_id AS venueId, venue_name AS venueName, name, category,
-      arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
-      estimated_cost_per_head AS estimatedCostPerHead, note, image_url AS imageUrl, link
-     FROM plan_slots
-     WHERE plan_id = ?
-     ORDER BY slot_order`
-  ).bind(planId).all<any>();
 
   let parsedWhy: string[] = [];
   if (plan.whyRecommended) {
     try { parsedWhy = typeof plan.whyRecommended === 'string' ? JSON.parse(plan.whyRecommended) : plan.whyRecommended; } catch { parsedWhy = []; }
   }
 
-  return json({
+  const response = json({
     success: true,
     data: { ...plan, whyRecommended: parsedWhy, slots: slotsRes.results || [] },
-  }, { headers: corsHeaders(env) });
+  }, {
+    headers: {
+      ...corsHeaders(env),
+      'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+    },
+  });
+  if (edgeCache && ctx?.waitUntil) {
+    ctx.waitUntil(edgeCache.put(cacheKeyReq, response.clone()));
+  }
+  return response;
 }
 
-async function castVote(request: Request, env: Env, groupId: string) {
+async function castVote(request: Request, env: Env, groupId: string, ctx?: WorkerExecutionContext) {
   const body = await readJson<{
     clerkId: string;
     planId: string;
@@ -1481,24 +1507,31 @@ async function castVote(request: Request, env: Env, groupId: string) {
     updatedAt: now
   };
 
-  // Only increment times_voted when a vote switches or is newly cast
+  // Offload non-critical ranking_metrics write after response via waitUntil when available
   if (prevVote?.planId !== body.planId) {
-    try {
-      const slotsRes = await env.DB.prepare(`SELECT venue_id FROM plan_slots WHERE plan_id = ?`).bind(body.planId).all<{ venue_id: string | null }>();
-      const voteVenueIds = Array.from(new Set(
-        (slotsRes.results || []).map(s => s.venue_id).filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
-      ));
-      const voteStatements = voteVenueIds.map((venueId) => env.DB.prepare(
-        `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-         VALUES (?, 0, 0, 1, 0)
-         ON CONFLICT(place_id)
-         DO UPDATE SET times_voted = times_voted + 1`
-      ).bind(venueId));
-      if (voteStatements.length > 0) {
-        await env.DB.batch(voteStatements);
+    const updateVoteMetrics = async () => {
+      try {
+        const slotsRes = await env.DB.prepare(`SELECT venue_id FROM plan_slots WHERE plan_id = ?`).bind(body.planId).all<{ venue_id: string | null }>();
+        const voteVenueIds = Array.from(new Set(
+          (slotsRes.results || []).map(s => s.venue_id).filter((id): id is string => Boolean(id && !id.startsWith('fb_') && !id.startsWith('fallback_')))
+        ));
+        const voteStatements = voteVenueIds.map((venueId) => env.DB.prepare(
+          `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
+           VALUES (?, 0, 0, 1, 0)
+           ON CONFLICT(place_id)
+           DO UPDATE SET times_voted = times_voted + 1`
+        ).bind(venueId));
+        if (voteStatements.length > 0) {
+          await env.DB.batch(voteStatements);
+        }
+      } catch (err) {
+        console.error('Failed to update times_voted metrics:', err);
       }
-    } catch (err) {
-      console.error('Failed to update times_voted metrics:', err);
+    };
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(updateVoteMetrics());
+    } else {
+      await updateVoteMetrics();
     }
   }
 
@@ -1730,39 +1763,44 @@ async function getUserHistory(request: Request, env: Env) {
     return json({ success: true, data: [] }, { headers: corsHeaders(env) });
   }
 
-  const res = await env.DB.prepare(
-    `SELECT
-      h.id, h.group_id AS groupId, h.plan_id AS planId, h.outing_date AS outingDate,
-      h.group_name AS groupName, h.plan_name AS planName, h.plan_tagline AS planTagline,
-      h.venues_json AS venuesJson, h.participants_json AS participantsJson,
-      h.total_cost_per_head AS totalCostPerHead, h.winning_categories AS winningCategories,
-      h.winning_budget_tier AS winningBudgetTier, h.winning_activities AS winningActivities,
-      h.source AS source, h.metadata AS metadata,
-      h.created_at AS createdAt
-     FROM history h
-     INNER JOIN group_members gm ON gm.group_id = h.group_id
-     WHERE gm.user_id = ?
-     ORDER BY h.created_at DESC`
-  ).bind(user.id).all<any>();
+  const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+  const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
 
-  // Quick plans have no group_members row — group_id is a per-user sentinel
-  // `quickuser_<userId>`, so fetch the caller's quick rows directly.
-  const quickOwn = await env.DB.prepare(
-    `SELECT
-      h.id, h.group_id AS groupId, h.plan_id AS planId, h.outing_date AS outingDate,
-      h.group_name AS groupName, h.plan_name AS planName, h.plan_tagline AS planTagline,
-      h.venues_json AS venuesJson, h.participants_json AS participantsJson,
-      h.total_cost_per_head AS totalCostPerHead, h.winning_categories AS winningCategories,
-      h.winning_budget_tier AS winningBudgetTier, h.winning_activities AS winningActivities,
-      h.source AS source, h.metadata AS metadata,
-      h.created_at AS createdAt
-     FROM history h
-     WHERE h.source = 'QUICK' AND h.group_id = ?
-     ORDER BY h.created_at DESC`
-  ).bind(`quickuser_${user.id}`).all<any>();
+  const [res, quickOwn] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT
+        h.id, h.group_id AS groupId, h.plan_id AS planId, h.outing_date AS outingDate,
+        h.group_name AS groupName, h.plan_name AS planName, h.plan_tagline AS planTagline,
+        h.venues_json AS venuesJson, h.participants_json AS participantsJson,
+        h.total_cost_per_head AS totalCostPerHead, h.winning_categories AS winningCategories,
+        h.winning_budget_tier AS winningBudgetTier, h.winning_activities AS winningActivities,
+        h.source AS source, h.metadata AS metadata,
+        h.created_at AS createdAt
+       FROM history h
+       INNER JOIN group_members gm ON gm.group_id = h.group_id
+       WHERE gm.user_id = ?
+       ORDER BY h.created_at DESC
+       LIMIT ?`
+    ).bind(user.id, offset + limit),
+    env.DB.prepare(
+      `SELECT
+        h.id, h.group_id AS groupId, h.plan_id AS planId, h.outing_date AS outingDate,
+        h.group_name AS groupName, h.plan_name AS planName, h.plan_tagline AS planTagline,
+        h.venues_json AS venuesJson, h.participants_json AS participantsJson,
+        h.total_cost_per_head AS totalCostPerHead, h.winning_categories AS winningCategories,
+        h.winning_budget_tier AS winningBudgetTier, h.winning_activities AS winningActivities,
+        h.source AS source, h.metadata AS metadata,
+        h.created_at AS createdAt
+       FROM history h
+       WHERE h.source = 'QUICK' AND h.group_id = ?
+       ORDER BY h.created_at DESC
+       LIMIT ?`
+    ).bind(`quickuser_${user.id}`, offset + limit),
+  ]);
 
   const merged = [...(res.results || []), ...(quickOwn.results || [])]
-    .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .slice(offset, offset + limit);
 
   return json({ success: true, data: merged }, { headers: corsHeaders(env) });
 }
@@ -1858,7 +1896,7 @@ async function submitOutingFeedbackWorker(request: Request, env: Env) {
   return json({ success: true }, { headers: corsHeaders(env) });
 }
 
-async function saveQuickPlanWorker(request: Request, env: Env) {
+async function saveQuickPlanWorker(request: Request, env: Env, ctx?: WorkerExecutionContext) {
   const body = await readJson<{
     clerkId: string;
     plan: {
@@ -1929,17 +1967,24 @@ async function saveQuickPlanWorker(request: Request, env: Env) {
     return json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Failed to save quick plan.' } }, { status: 500, headers: corsHeaders(env) });
   }
 
-  // Learning signal: bump usage for real venues in the saved plan.
+  // Learning signal: bump usage for real venues in background when waitUntil is available.
   const realVenueIds = (plan.slots || [])
     .map(s => s.venueId)
     .filter(id => id && !id.startsWith('fb_') && !id.startsWith('fallback_')) as string[];
   if (realVenueIds.length > 0) {
-    const stmts = realVenueIds.map(id => env.DB.prepare(
-      `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-       VALUES (?, 0, 0, 0, 1)
-       ON CONFLICT(place_id) DO UPDATE SET times_won = times_won + 1`
-    ).bind(id));
-    try { await env.DB.batch(stmts); } catch (err) { console.error('quick-plan metrics bump failed:', err); }
+    const bumpMetrics = async () => {
+      const stmts = realVenueIds.map(id => env.DB.prepare(
+        `INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
+         VALUES (?, 0, 0, 0, 1)
+         ON CONFLICT(place_id) DO UPDATE SET times_won = times_won + 1`
+      ).bind(id));
+      try { await env.DB.batch(stmts); } catch (err) { console.error('quick-plan metrics bump failed:', err); }
+    };
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(bumpMetrics());
+    } else {
+      await bumpMetrics();
+    }
   }
 
   return json({ success: true, data: { historyId } }, { headers: corsHeaders(env) });
@@ -2392,82 +2437,34 @@ function simpleHash(str: string): string {
 
 async function rebuildFeaturedExperiences(db: D1Database) {
   console.log('Rebuilding featured experiences (top 50 active events)...');
-  await db.prepare(`DELETE FROM featured_experiences`).run();
-
-  const topEvents = await db.prepare(
-    `SELECT id, trending_score 
-     FROM experiences 
-     WHERE is_active = 1 
-     ORDER BY trending_score DESC 
-     LIMIT 50`
-  ).all<any>();
-
-  const results = topEvents.results || [];
-  console.log(`Found ${results.length} active events to feature.`);
-
-  for (const event of results) {
-    const featId = crypto.randomUUID();
-    const now = new Date().toISOString();
-    await db.prepare(
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare(`DELETE FROM featured_experiences`),
+    db.prepare(
       `INSERT INTO featured_experiences (id, experience_id, score, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)`
-    ).bind(featId, event.id, event.trending_score, now, now).run();
-  }
+       SELECT 'feat_' || id, id, trending_score, ?, ?
+       FROM experiences
+       WHERE is_active = 1
+       ORDER BY trending_score DESC
+       LIMIT 50`
+    ).bind(now, now),
+  ]);
   console.log('Featured experiences rebuilt.');
 }
 
 async function discoverExperiences(db: D1Database, tavilyApiKey?: string) {
-  await db.prepare(`INSERT OR IGNORE INTO experience_sources (id, name, reliability_weight) VALUES ('BOOKMYSHOW', 'BookMyShow', 1.0)`).run();
-  await db.prepare(`INSERT OR IGNORE INTO experience_sources (id, name, reliability_weight) VALUES ('TAVILY', 'Tavily Search', 1.0)`).run();
-
   const categories = ['CONCERT', 'WORKSHOP', 'POTTERY', 'PAINTING', 'COMIC_CON', 'ANIME_EVENT', 'STANDUP_COMEDY', 'ART_EXHIBITION'];
-  for (const cat of categories) {
-    await db.prepare(`INSERT OR IGNORE INTO experience_categories (id, name) VALUES (?, ?)`).bind(cat, cat).run();
-  }
-
-  // Live sources below populate verified events. Do not seed generic mock
-  // events with fabricated prices or booking links.
-  const mockEvents: any[] = [];
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO experience_sources (id, name, reliability_weight) VALUES ('BOOKMYSHOW', 'BookMyShow', 1.0)`),
+    db.prepare(`INSERT OR IGNORE INTO experience_sources (id, name, reliability_weight) VALUES ('TAVILY', 'Tavily Search', 1.0)`),
+    ...categories.map((cat) => db.prepare(`INSERT OR IGNORE INTO experience_categories (id, name) VALUES (?, ?)`).bind(cat, cat)),
+  ]);
 
   let added = 0;
   const nowTime = new Date().toISOString();
   const nextMonthTime = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
-  // 1. Insert Base/Mock Events
-  for (const event of mockEvents) {
-    const id = 'exp_' + simpleHash(event.url);
-
-    // Check existing first_seen
-    let firstSeen = nowTime;
-    try {
-      const existing = await db.prepare(`SELECT first_seen FROM experiences WHERE id = ?`).bind(id).first<{ first_seen: string }>();
-      if (existing?.first_seen) {
-        firstSeen = existing.first_seen;
-      }
-    } catch (err) {
-      // ignore
-    }
-
-    const daysSinceDiscovery = Math.max(0, (Date.now() - new Date(firstSeen).getTime()) / (1000 * 60 * 60 * 24));
-    const freshness = Math.exp(-daysSinceDiscovery / 14);
-    const rating = null;
-    const popularity = 0.8;
-    const trendingScore = 100 * freshness * popularity;
-
-    await db.prepare(
-      `INSERT OR REPLACE INTO experiences (
-        id, title, description, category, city, latitude, longitude,
-        start_date, end_date, ticket_price, source, source_url, image_url,
-        rating, popularity_score, is_recurring, is_active, trending_score, first_seen, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BOOKMYSHOW', ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`
-    ).bind(
-      id, event.title, event.description, event.category, event.city, event.lat, event.lng,
-      nowTime, nextMonthTime, event.price, event.url, event.imageUrl, rating, popularity, trendingScore, firstSeen, nowTime, nowTime
-    ).run();
-    added++;
-  }
-
-  // 2. Query Tavily Search API if key is available
+  // Query Tavily Search API concurrently across categories with strict 8s timeouts
   if (tavilyApiKey) {
     console.log('Tavily Search API key detected. Fetching live experiences...');
     const searchQueries = [
@@ -2481,73 +2478,83 @@ async function discoverExperiences(db: D1Database, tavilyApiKey?: string) {
       { query: 'upcoming concerts in Mumbai', cat: 'CONCERT' }
     ];
 
-    for (const item of searchQueries) {
-      try {
+    const settled = await Promise.allSettled(
+      searchQueries.map(async (item) => {
         const response = await fetch('https://api.tavily.com/search', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             api_key: tavilyApiKey,
             query: item.query,
             search_depth: 'advanced',
-            max_results: 5
-          })
+            max_results: 5,
+          }),
+          signal: AbortSignal.timeout(8_000),
         });
+        if (!response.ok) return [];
+        const searchData = (await response.json()) as any;
+        return (searchData?.results || []).map((res: any) => ({ res, cat: item.cat }));
+      })
+    );
 
-        if (response.ok) {
-          const searchData = await response.json() as any;
-          const results = searchData?.results || [];
-
-          for (const res of results) {
-            const title = res.title || 'Special Mumbai Event';
-            const description = res.content || 'Enjoy an exciting event in Mumbai.';
-            const url = res.url || 'https://www.google.com/search?q=' + encodeURIComponent(title);
-            const { lat, lng } = parseEventLocation(title + ' ' + description);
-
-            const id = 'exp_' + simpleHash(url);
-
-            // Check existing first_seen
-            let firstSeen = nowTime;
-            try {
-              const existing = await db.prepare(`SELECT first_seen FROM experiences WHERE id = ?`).bind(id).first<{ first_seen: string }>();
-              if (existing?.first_seen) {
-                firstSeen = existing.first_seen;
-              }
-            } catch (err) {
-              // ignore
-            }
-
-            const daysSinceDiscovery = Math.max(0, (Date.now() - new Date(firstSeen).getTime()) / (1000 * 60 * 60 * 24));
-            const freshness = Math.exp(-daysSinceDiscovery / 14);
-            const rating = null;
-            const popularity = 0.8;
-            const trendingScore = 100 * freshness * popularity;
-
-            // Try to parse price
-            let price = 500;
-            const priceMatch = description.match(/(?:rs\.?|inr|₹)\s*(\d+)/i);
-            if (priceMatch) {
-              price = parseInt(priceMatch[1], 10);
-            }
-
-            await db.prepare(
-              `INSERT OR REPLACE INTO experiences (
-                id, title, description, category, city, latitude, longitude,
-                start_date, end_date, ticket_price, source, source_url, image_url,
-                rating, popularity_score, is_recurring, is_active, trending_score, first_seen, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, 'Mumbai', ?, ?, ?, ?, ?, 'TAVILY', ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`
-            ).bind(
-              id, title, description, item.cat, lat, lng,
-              nowTime, nextMonthTime, price, url, 'https://images.unsplash.com/photo-1543157145-f78c636d023d?w=500', rating, popularity, trendingScore, firstSeen, nowTime, nowTime
-            ).run();
-            added++;
-          }
-        }
-      } catch (err) {
-        console.error(`Error searching Tavily for ${item.query}:`, err);
+    const parsedItems: Array<{
+      id: string;
+      title: string;
+      description: string;
+      cat: string;
+      lat: number;
+      lng: number;
+      price: number;
+      url: string;
+    }> = [];
+    for (const outcome of settled) {
+      if (outcome.status !== 'fulfilled') continue;
+      for (const { res, cat } of outcome.value) {
+        const title = res.title || 'Special Mumbai Event';
+        const description = res.content || 'Enjoy an exciting event in Mumbai.';
+        const url = res.url || 'https://www.google.com/search?q=' + encodeURIComponent(title);
+        const { lat, lng } = parseEventLocation(title + ' ' + description);
+        const id = 'exp_' + simpleHash(url);
+        let price = 500;
+        const priceMatch = description.match(/(?:rs\.?|inr|₹)\s*(\d+)/i);
+        if (priceMatch) price = parseInt(priceMatch[1], 10);
+        parsedItems.push({ id, title, description, cat, lat, lng, price, url });
       }
+    }
+
+    if (parsedItems.length > 0) {
+      const uniqueIds = Array.from(new Set(parsedItems.map((p) => p.id)));
+      const firstSeenMap = new Map<string, string>();
+      try {
+        const existingRes = await db
+          .prepare(`SELECT id, first_seen FROM experiences WHERE id IN (${uniqueIds.map(() => '?').join(', ')})`)
+          .bind(...uniqueIds)
+          .all<{ id: string; first_seen: string }>();
+        for (const r of existingRes.results || []) {
+          if (r.first_seen) firstSeenMap.set(r.id, r.first_seen);
+        }
+      } catch {}
+
+      const upsertStmts = parsedItems.map((item) => {
+        const firstSeen = firstSeenMap.get(item.id) || nowTime;
+        const daysSinceDiscovery = Math.max(0, (Date.now() - new Date(firstSeen).getTime()) / (1000 * 60 * 60 * 24));
+        const freshness = Math.exp(-daysSinceDiscovery / 14);
+        const trendingScore = 100 * freshness * 0.8;
+        return db.prepare(
+          `INSERT OR REPLACE INTO experiences (
+            id, title, description, category, city, latitude, longitude,
+            start_date, end_date, ticket_price, source, source_url, image_url,
+            rating, popularity_score, is_recurring, is_active, trending_score, first_seen, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'Mumbai', ?, ?, ?, ?, ?, 'TAVILY', ?, ?, NULL, 0.8, 1, 1, ?, ?, ?, ?)`
+        ).bind(
+          item.id, item.title, item.description, item.cat, item.lat, item.lng,
+          nowTime, nextMonthTime, item.price, item.url,
+          'https://images.unsplash.com/photo-1543157145-f78c636d023d?w=500',
+          trendingScore, firstSeen, nowTime, nowTime
+        );
+      });
+      await db.batch(upsertStmts);
+      added += upsertStmts.length;
     }
   }
 
@@ -2647,6 +2654,126 @@ async function getAdminPlacesWorker(request: Request, env: Env) {
   const categoryFilter = (url.searchParams.get('category') || '').trim().toUpperCase();
   const visibilityFilter = (url.searchParams.get('visibility') || 'ALL').trim().toUpperCase();
   const sortField = (url.searchParams.get('sort') || 'name').trim();
+  const sortOrder = url.searchParams.get('sortOrder') === 'desc' ? 'desc' : 'asc';
+
+  let zonesList: Array<{ name: string; centerLat: number; centerLng: number }> = [];
+  if (zonesListMemoryCache && zonesListMemoryCache.expiresAt > Date.now()) {
+    zonesList = zonesListMemoryCache.zones;
+  } else {
+    try {
+      const zonesResult = await env.DB.prepare(`SELECT name, center_lat AS centerLat, center_lng AS centerLng FROM zones`).all<any>();
+      zonesList = (zonesResult.results || []).filter((z: any) => z.centerLat && z.centerLng);
+      zonesListMemoryCache = { expiresAt: Date.now() + ZONES_LIST_CACHE_MS, zones: zonesList };
+    } catch (err) {
+      console.error('Error fetching zones in worker:', err);
+    }
+  }
+
+  const COS_LAT_SQ = 0.894;
+
+  // Use true SQL WHERE + ORDER BY + LIMIT/OFFSET when paginated so D1 only reads ~50 rows
+  if (hasPageParam) {
+    const conditions: string[] = [];
+    const bindings: any[] = [];
+
+    if (searchQ) {
+      const likePattern = `%${searchQ}%`;
+      const matchedZones = zonesList.filter((z) => z.name.toLowerCase().includes(searchQ));
+      if (matchedZones.length > 0 && matchedZones.length <= 5) {
+        const zoneSql = matchedZones.map(() => '(p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?)').join(' OR ');
+        conditions.push(`(LOWER(p.name) LIKE ? OR LOWER(COALESCE(p.address, '')) LIKE ? OR ${zoneSql})`);
+        bindings.push(likePattern, likePattern);
+        for (const z of matchedZones) {
+          bindings.push(z.centerLat - 0.045, z.centerLat + 0.045, z.centerLng - 0.045, z.centerLng + 0.045);
+        }
+      } else {
+        conditions.push(`(LOWER(p.name) LIKE ? OR LOWER(COALESCE(p.address, '')) LIKE ?)`);
+        bindings.push(likePattern, likePattern);
+      }
+    }
+    if (categoryFilter && categoryFilter !== 'ALL') {
+      conditions.push(`EXISTS (SELECT 1 FROM place_categories pc_f WHERE pc_f.place_id = p.id AND UPPER(pc_f.category) = ?)`);
+      bindings.push(categoryFilter);
+    }
+    if (visibilityFilter === 'HIDDEN') {
+      conditions.push(`p.is_hidden = 1`);
+    } else if (visibilityFilter === 'VISIBLE') {
+      conditions.push(`p.is_hidden = 0`);
+    } else if (visibilityFilter === 'FEATURED') {
+      conditions.push(`p.is_featured = 1`);
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const orderDir = sortOrder === 'desc' ? 'DESC' : 'ASC';
+    const orderSql =
+      sortField === 'rating'
+        ? `COALESCE(p.rating, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+        : sortField === 'reviews'
+        ? `COALESCE(p.review_count, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+        : sortField === 'overall'
+        ? `COALESCE(s.overall, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+        : sortField === 'mandatoryCost'
+        ? `COALESCE(c.mandatory_cost, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+        : `p.name COLLATE NOCASE ${orderDir}`;
+
+    const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM places p ${whereSql}`).bind(...bindings).first<{ total: number }>();
+    const total = Number(countRow?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+
+    const rowsRes = await env.DB.prepare(
+      `SELECT
+        p.id, p.name, p.address, p.lat, p.lng, p.rating, p.review_count AS reviewCount,
+        p.is_featured AS isFeatured, p.is_hidden AS isHidden, p.boost_factor AS boostFactor,
+        p.image_url AS imageUrl,
+        c.mandatory_cost AS mandatoryCost, c.optional_cost_min AS optionalCostMin, c.optional_cost_max AS optionalCostMax,
+        s.popularity, s.budget_friendliness AS budgetFriendliness, s.overall,
+        (SELECT group_concat(pc3.category, ', ') FROM place_categories pc3 WHERE pc3.place_id = p.id) AS categories
+       FROM places p
+       LEFT JOIN place_costs c ON c.place_id = p.id
+       LEFT JOIN place_scores s ON s.place_id = p.id
+       ${whereSql}
+       ORDER BY ${orderSql}
+       LIMIT ? OFFSET ?`
+    ).bind(...bindings, pageSize, offset).all<any>();
+
+    const pagedData = (rowsRes.results || []).map((r: any) => {
+      let zoneName = 'Mumbai';
+      let minDistSq = Infinity;
+      for (const z of zonesList) {
+        const dLat = r.lat - z.centerLat;
+        const dLng = r.lng - z.centerLng;
+        const dSq = dLat * dLat + dLng * dLng * COS_LAT_SQ;
+        if (dSq < minDistSq) {
+          minDistSq = dSq;
+          zoneName = z.name;
+        }
+      }
+      return {
+        ...r,
+        imageUrl: r.imageUrl || getCategoryImageUrl(r.categories, r.name),
+        zoneName,
+        isFeatured: r.isFeatured === 1 || r.isFeatured === true ? 1 : 0,
+        isHidden: r.isHidden === 1 || r.isHidden === true ? 1 : 0,
+        boostFactor: typeof r.boostFactor === 'number' ? r.boostFactor : 1.0,
+      };
+    });
+
+    return json(
+      {
+        success: true,
+        data: pagedData,
+        meta: { total, page: safePage, pageSize, totalPages },
+      },
+      {
+        headers: {
+          ...corsHeaders(env),
+          'Cache-Control': 'private, max-age=15, stale-while-revalidate=30',
+        },
+      }
+    );
+  }
 
   let allPlaces: any[] | null = null;
   const cachedFull = adminPlacesMemoryCache.get('__full__');
@@ -2655,22 +2782,6 @@ async function getAdminPlacesWorker(request: Request, env: Env) {
   }
 
   if (!allPlaces) {
-    let zonesList: Array<{ name: string; centerLat: number; centerLng: number }> = [];
-    if (zonesListMemoryCache && zonesListMemoryCache.expiresAt > Date.now()) {
-      zonesList = zonesListMemoryCache.zones;
-    } else {
-      try {
-        const zonesResult = await env.DB.prepare(`SELECT name, center_lat AS centerLat, center_lng AS centerLng FROM zones`).all<any>();
-        zonesList = (zonesResult.results || []).filter((z: any) => z.centerLat && z.centerLng);
-        zonesListMemoryCache = { expiresAt: Date.now() + ZONES_LIST_CACHE_MS, zones: zonesList };
-      } catch (err) {
-        console.error('Error fetching zones in worker:', err);
-      }
-    }
-
-    // Mumbai cos(19 deg) ~= 0.9455 -> cos^2 ~= 0.894; avoids 200k trig calls per scan
-    const COS_LAT_SQ = 0.894;
-
     const query = `
       WITH category_rollup AS (
         SELECT place_id, group_concat(category, ', ') AS categories
@@ -2999,95 +3110,108 @@ async function handleDeletePlace(request: Request, env: Env, placeId: string) {
 
 async function health(env: Env) {
   await env.DB.prepare(`SELECT id FROM users LIMIT 1`).first();
-  return json({ ok: true, database: { reachable: true, driver: 'd1-binding' } }, { headers: corsHeaders(env) });
+  return json(
+    { ok: true, database: { reachable: true, driver: 'd1-binding' } },
+    { headers: { ...corsHeaders(env), 'Cache-Control': 'public, max-age=10' } }
+  );
 }
 
 export default {
-  async fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env, ctx?: WorkerExecutionContext) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: corsHeaders(env) });
     }
 
+    const reqStart = performance.now();
     const url = new URL(request.url);
+    const finalize = (res: Response) => {
+      const dur = Math.round(performance.now() - reqStart);
+      if (dur > 400) {
+        console.warn(`[worker] slow request ${request.method} ${url.pathname} -> ${res.status} (${dur}ms)`);
+      }
+      const headers = new Headers(res.headers);
+      headers.set('Server-Timing', `worker;dur=${dur}`);
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    };
 
     try {
       if (url.pathname === '/health/db' && request.method === 'GET') {
-        return health(env);
+        return finalize(await health(env));
       }
 
       if (url.pathname === '/api/places/photo' && request.method === 'GET') {
-        return handlePlacePhotoWorker(request, env);
+        return finalize(await handlePlacePhotoWorker(request, env));
       }
 
       // Public share links — no auth. GET /public/plans/{planId}
       const shareMatch = url.pathname.match(/^\/public\/plans\/([^/]+)$/);
       if (shareMatch && request.method === 'GET') {
-        return getSharedPlan(request, env, shareMatch[1]);
+        return finalize(await getSharedPlan(request, env, shareMatch[1], ctx));
       }
 
       const unauthorized = await assertAuthorized(request, env);
-      if (unauthorized) return unauthorized;
+      if (unauthorized) return finalize(unauthorized);
 
       // Cost-control endpoints — called by the Next.js host, not the browser.
-      if (url.pathname === '/internal/cost-control/cache-lookup' && request.method === 'POST') return handleCacheLookup(request, env);
-      if (url.pathname === '/internal/cost-control/cache-store' && request.method === 'POST') return handleCacheStore(request, env);
-      if (url.pathname === '/internal/cost-control/cache-invalidate' && request.method === 'POST') return handleCacheInvalidate(request, env);
-      if (url.pathname === '/internal/cost-control/rate-check' && request.method === 'POST') return handleRateCheck(request, env);
-      if (url.pathname === '/internal/cost-control/inflight-acquire' && request.method === 'POST') return handleInflightAcquire(request, env);
-      if (url.pathname === '/internal/cost-control/inflight-release' && request.method === 'POST') return handleInflightRelease(request, env);
-      if (url.pathname === '/internal/cost-control/cost-record' && request.method === 'POST') return handleCostRecord(request, env);
-      if (url.pathname === '/internal/cost-control/rollup-bump' && request.method === 'POST') return handleRollupBump(request, env);
-      if (url.pathname === '/internal/cost-control/rollup-bump-batch' && request.method === 'POST') return handleRollupBumpBatch(request, env);
-      if (url.pathname === '/internal/cost-control/usage-summary' && request.method === 'GET') return handleUsageSummary(request, env);
+      if (url.pathname === '/internal/cost-control/cache-lookup' && request.method === 'POST') return finalize(await handleCacheLookup(request, env));
+      if (url.pathname === '/internal/cost-control/cache-store' && request.method === 'POST') return finalize(await handleCacheStore(request, env));
+      if (url.pathname === '/internal/cost-control/cache-invalidate' && request.method === 'POST') return finalize(await handleCacheInvalidate(request, env));
+      if (url.pathname === '/internal/cost-control/rate-check' && request.method === 'POST') return finalize(await handleRateCheck(request, env));
+      if (url.pathname === '/internal/cost-control/inflight-acquire' && request.method === 'POST') return finalize(await handleInflightAcquire(request, env));
+      if (url.pathname === '/internal/cost-control/inflight-release' && request.method === 'POST') return finalize(await handleInflightRelease(request, env));
+      if (url.pathname === '/internal/cost-control/cost-record' && request.method === 'POST') return finalize(await handleCostRecord(request, env));
+      if (url.pathname === '/internal/cost-control/rollup-bump' && request.method === 'POST') return finalize(await handleRollupBump(request, env));
+      if (url.pathname === '/internal/cost-control/rollup-bump-batch' && request.method === 'POST') return finalize(await handleRollupBumpBatch(request, env));
+      if (url.pathname === '/internal/cost-control/usage-summary' && request.method === 'GET') return finalize(await handleUsageSummary(request, env));
 
-      if (url.pathname === '/internal/users/sync' && request.method === 'POST') return syncUserWebhookWorker(request, env);
+      if (url.pathname === '/internal/users/sync' && request.method === 'POST') return finalize(await syncUserWebhookWorker(request, env));
       const userDeleteMatch = url.pathname.match(/^\/internal\/users\/([^/]+)$/);
       if (userDeleteMatch && request.method === 'DELETE') {
-        return deleteUserWebhookWorker(request, env, decodeURIComponent(userDeleteMatch[1]));
+        return finalize(await deleteUserWebhookWorker(request, env, decodeURIComponent(userDeleteMatch[1])));
       }
 
       // Places catalog reads for the Next.js planner (avoids bundling local.db).
-      if (url.pathname === '/internal/places/by-zone' && request.method === 'POST') return handlePlacesByZone(request, env);
-      if (url.pathname === '/internal/places/zone-fallbacks' && request.method === 'GET') return handleZoneFallbacks(request, env);
-      if (url.pathname === '/internal/places/experiences' && request.method === 'GET') return handleExperiencesRead(request, env);
+      if (url.pathname === '/internal/places/by-zone' && request.method === 'POST') return finalize(await handlePlacesByZone(request, env));
+      if (url.pathname === '/internal/places/zone-fallbacks' && request.method === 'GET') return finalize(await handleZoneFallbacks(request, env));
+      if (url.pathname === '/internal/places/experiences' && request.method === 'GET') return finalize(await handleExperiencesRead(request, env));
 
-      if (url.pathname === '/api/admin/discover-zone' && request.method === 'POST') return handleAdminDiscoverZone(request, env);
+      if (url.pathname === '/api/admin/discover-zone' && request.method === 'POST') return finalize(await handleAdminDiscoverZone(request, env));
       if (url.pathname === '/api/admin/trigger-cron' && request.method === 'POST') {
         void url;
-        return json({
+        return finalize(json({
           success: false,
           error: { code: 'WEB_CATALOG_ONLY', message: 'Automated Maps discovery is disabled. Import source-backed catalog data instead.' },
-        }, { status: 410, headers: corsHeaders(env) });
+        }, { status: 410, headers: corsHeaders(env) }));
       }
-      if (url.pathname === '/api/admin/discover-experiences' && request.method === 'POST') return handleAdminDiscoverExperiences(request, env);
-      if (url.pathname === '/api/admin/places' && request.method === 'GET') return getAdminPlacesWorker(request, env);
-      if (url.pathname === '/api/admin/places' && request.method === 'POST') return handleAddPlace(request, env);
+      if (url.pathname === '/api/admin/discover-experiences' && request.method === 'POST') return finalize(await handleAdminDiscoverExperiences(request, env));
+      if (url.pathname === '/api/admin/places' && request.method === 'GET') return finalize(await getAdminPlacesWorker(request, env));
+      if (url.pathname === '/api/admin/places' && request.method === 'POST') return finalize(await handleAddPlace(request, env));
 
       const curateMatch = url.pathname.match(/^\/api\/admin\/places\/([^/]+)\/curate$/);
       if (curateMatch && request.method === 'PATCH') {
         const placeId = curateMatch[1];
-        return handleAdminCuratePlace(request, env, placeId);
+        return finalize(await handleAdminCuratePlace(request, env, placeId));
       }
 
       const placeMatch = url.pathname.match(/^\/api\/admin\/places\/([^/]+)$/);
       if (placeMatch) {
         const placeId = placeMatch[1];
-        if (request.method === 'PATCH') return handleUpdatePlace(request, env, placeId);
-        if (request.method === 'DELETE') return handleDeletePlace(request, env, placeId);
+        if (request.method === 'PATCH') return finalize(await handleUpdatePlace(request, env, placeId));
+        if (request.method === 'DELETE') return finalize(await handleDeletePlace(request, env, placeId));
       }
 
-      if (url.pathname === '/groups' && request.method === 'POST') return createGroup(request, env);
-      if (url.pathname === '/groups' && request.method === 'GET') return listGroups(request, env);
-      if (url.pathname === '/groups/join' && request.method === 'POST') return joinGroup(request, env);
-      if (url.pathname === '/users' && request.method === 'GET') return getUser(request, env);
-      if (url.pathname === '/users/profile' && request.method === 'PATCH') return updateUserProfile(request, env);
-      if (url.pathname === '/users/history' && request.method === 'GET') return getUserHistory(request, env);
-      if (url.pathname === '/internal/feedback/outing' && request.method === 'POST') return submitOutingFeedbackWorker(request, env);
-      if (url.pathname === '/internal/quick-plan/save' && request.method === 'POST') return saveQuickPlanWorker(request, env);
+      if (url.pathname === '/groups' && request.method === 'POST') return finalize(await createGroup(request, env));
+      if (url.pathname === '/groups' && request.method === 'GET') return finalize(await listGroups(request, env));
+      if (url.pathname === '/groups/join' && request.method === 'POST') return finalize(await joinGroup(request, env));
+      if (url.pathname === '/users' && request.method === 'GET') return finalize(await getUser(request, env));
+      if (url.pathname === '/users/profile' && request.method === 'PATCH') return finalize(await updateUserProfile(request, env));
+      if (url.pathname === '/users/history' && request.method === 'GET') return finalize(await getUserHistory(request, env));
+      if (url.pathname === '/internal/feedback/outing' && request.method === 'POST') return finalize(await submitOutingFeedbackWorker(request, env));
+      if (url.pathname === '/internal/quick-plan/save' && request.method === 'POST') return finalize(await saveQuickPlanWorker(request, env, ctx));
 
       const groupMemberMatch = url.pathname.match(/^\/groups\/([^/]+)\/members\/([^/]+)$/);
       if (groupMemberMatch && request.method === 'DELETE') {
-        return removeMemberWorker(request, env, groupMemberMatch[1], groupMemberMatch[2]);
+        return finalize(await removeMemberWorker(request, env, groupMemberMatch[1], groupMemberMatch[2]));
       }
 
       const groupMatch = url.pathname.match(/^\/groups\/([^/]+)(?:\/([^/]+))?$/);
@@ -3095,36 +3219,36 @@ export default {
         const groupId = groupMatch[1];
         const action = groupMatch[2];
 
-        if (!action && request.method === 'GET') return getGroupDetails(request, env, groupId);
-        if (!action && request.method === 'PATCH') return updateGroupWorker(request, env, groupId);
-        if (!action && request.method === 'DELETE') return deleteGroupWorker(request, env, groupId);
-        if (action === 'archive' && request.method === 'PATCH') return archiveGroupWorker(request, env, groupId);
-        if (action === 'leave' && request.method === 'POST') return leaveGroupWorker(request, env, groupId);
-        if (action === 'transfer-ownership' && request.method === 'POST') return transferOwnershipWorker(request, env, groupId);
-        if (action === 'presence' && request.method === 'PATCH') return updateMemberPresence(request, env, groupId);
-        if (action === 'start-details' && request.method === 'PATCH') return startDetailsCollection(request, env, groupId);
-        if (action === 'budget' && request.method === 'POST') return submitBudget(request, env, groupId);
-        if (action === 'location' && request.method === 'POST') return submitLocation(request, env, groupId);
-        if (action === 'vibes' && request.method === 'POST') return submitVibes(request, env, groupId);
-        if (action === 'plans' && request.method === 'POST') return savePlans(request, env, groupId);
-        if (action === 'plans' && request.method === 'GET') return getPlans(request, env, groupId);
-        if (action === 'vote' && request.method === 'POST') return castVote(request, env, groupId);
-        if (action === 'votes' && request.method === 'GET') return tallyVotes(request, env, groupId);
-        if (action === 'votes-user' && request.method === 'GET') return getUserVote(request, env, groupId);
-        if (action === 'close-voting' && request.method === 'PATCH') return closeVoting(request, env, groupId);
-        if (action === 'voting-deadline' && request.method === 'PATCH') return setVotingDeadline(request, env, groupId);
+        if (!action && request.method === 'GET') return finalize(await getGroupDetails(request, env, groupId));
+        if (!action && request.method === 'PATCH') return finalize(await updateGroupWorker(request, env, groupId));
+        if (!action && request.method === 'DELETE') return finalize(await deleteGroupWorker(request, env, groupId));
+        if (action === 'archive' && request.method === 'PATCH') return finalize(await archiveGroupWorker(request, env, groupId));
+        if (action === 'leave' && request.method === 'POST') return finalize(await leaveGroupWorker(request, env, groupId));
+        if (action === 'transfer-ownership' && request.method === 'POST') return finalize(await transferOwnershipWorker(request, env, groupId));
+        if (action === 'presence' && request.method === 'PATCH') return finalize(await updateMemberPresence(request, env, groupId));
+        if (action === 'start-details' && request.method === 'PATCH') return finalize(await startDetailsCollection(request, env, groupId));
+        if (action === 'budget' && request.method === 'POST') return finalize(await submitBudget(request, env, groupId));
+        if (action === 'location' && request.method === 'POST') return finalize(await submitLocation(request, env, groupId));
+        if (action === 'vibes' && request.method === 'POST') return finalize(await submitVibes(request, env, groupId));
+        if (action === 'plans' && request.method === 'POST') return finalize(await savePlans(request, env, groupId));
+        if (action === 'plans' && request.method === 'GET') return finalize(await getPlans(request, env, groupId));
+        if (action === 'vote' && request.method === 'POST') return finalize(await castVote(request, env, groupId, ctx));
+        if (action === 'votes' && request.method === 'GET') return finalize(await tallyVotes(request, env, groupId));
+        if (action === 'votes-user' && request.method === 'GET') return finalize(await getUserVote(request, env, groupId));
+        if (action === 'close-voting' && request.method === 'PATCH') return finalize(await closeVoting(request, env, groupId));
+        if (action === 'voting-deadline' && request.method === 'PATCH') return finalize(await setVotingDeadline(request, env, groupId));
       }
 
-      return json(
+      return finalize(json(
         { success: false, error: { code: 'NOT_FOUND', message: 'Route not found.' } },
         { status: 404, headers: corsHeaders(env) }
-      );
+      ));
     } catch (err) {
       console.error('Worker unhandled error:', err);
-      return json(
+      return finalize(json(
         { success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal server error.' } },
         { status: 500, headers: corsHeaders(env) }
-      );
+      ));
     }
   },
 
@@ -3135,7 +3259,7 @@ export default {
     const todayMumbai = mumbaiDateString();
     try {
       await env.DB.batch([
-        env.DB.prepare(`DELETE FROM rate_limit_windows WHERE (window_start_unix + window_size_sec) < ?`).bind(nowSec),
+        env.DB.prepare(`DELETE FROM rate_limit_windows WHERE window_start_unix < ? AND (window_start_unix + window_size_sec) < ?`).bind(nowSec, nowSec),
         env.DB.prepare(`DELETE FROM inflight_requests WHERE expires_at_unix < ?`).bind(nowSec),
         env.DB.prepare(`DELETE FROM itinerary_cache WHERE expires_at < ?`).bind(nowIso),
         env.DB.prepare(`UPDATE experiences SET is_active = 0 WHERE end_date < ? AND is_active = 1`).bind(todayMumbai),
@@ -3551,6 +3675,7 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
           status: 307,
           headers: {
             'Location': fallbackUrl,
+            'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
             ...corsHeaders(env)
           }
         });
@@ -3559,6 +3684,7 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
           status: 307,
           headers: {
             'Location': getCategoryImageUrl(),
+            'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
             ...corsHeaders(env)
           }
         });
@@ -3574,6 +3700,7 @@ async function handlePlacePhotoWorker(request: Request, env: Env) {
       status: 307,
       headers: {
         'Location': 'https://images.unsplash.com/photo-1528605248644-14dd04022da1?w=600&auto=format&fit=crop',
+        'Cache-Control': 'public, max-age=300',
         ...corsHeaders(env)
       }
     });
@@ -3596,7 +3723,7 @@ async function handlePlacesByZone(request: Request, env: Env) {
   const cacheKey = `${lat.toFixed(4)}:${lng.toFixed(4)}:${r.toFixed(2)}`;
   const cached = zonePlacesMemoryCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return new Response(cached.body, { headers: { ...JSON_HEADERS, ...corsHeaders(env) } });
+    return new Response(cached.body, { headers: { ...JSON_HEADERS, ...corsHeaders(env), 'Cache-Control': 'private, max-age=20' } });
   }
   const latDiff = r / 111.0;
   const lngDiff = r / (111.0 * Math.cos(lat * Math.PI / 180));
@@ -3624,7 +3751,7 @@ async function handlePlacesByZone(request: Request, env: Env) {
          LEFT JOIN place_scores ps ON ps.place_id = p.id
          LEFT JOIN ranking_metrics rm ON rm.place_id = p.id
          WHERE p.is_hidden = 0
-           AND COALESCE(p.business_status, 'OPERATIONAL') = 'OPERATIONAL'
+           AND p.business_status = 'OPERATIONAL'
            AND p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?
          ORDER BY (
            COALESCE(ps.overall, 0)
@@ -3660,7 +3787,7 @@ async function handlePlacesByZone(request: Request, env: Env) {
     const oldestKey = zonePlacesMemoryCache.keys().next().value;
     if (oldestKey) zonePlacesMemoryCache.delete(oldestKey);
   }
-  return new Response(body, { headers: { ...JSON_HEADERS, ...corsHeaders(env) } });
+  return new Response(body, { headers: { ...JSON_HEADERS, ...corsHeaders(env), 'Cache-Control': 'private, max-age=20' } });
 }
 
 async function handleZoneFallbacks(_request: Request, env: Env) {
@@ -3673,7 +3800,7 @@ async function handleZoneFallbacks(_request: Request, env: Env) {
             address, rating
      FROM zone_fallbacks`
   ).all<any>();
-  return json({ success: true, data: rs.results ?? [] }, { headers: corsHeaders(env) });
+  return json({ success: true, data: rs.results ?? [] }, { headers: { ...corsHeaders(env), 'Cache-Control': 'private, max-age=60' } });
 }
 
 async function handleExperiencesRead(_request: Request, env: Env) {
@@ -3698,7 +3825,7 @@ async function handleExperiencesRead(_request: Request, env: Env) {
        AND e.source_url LIKE 'http%'
        AND e.source_url NOT LIKE '%example.com%'`
   ).bind(todayMumbai).all<any>();
-  return json({ success: true, data: rs.results ?? [] }, { headers: corsHeaders(env) });
+  return json({ success: true, data: rs.results ?? [] }, { headers: { ...corsHeaders(env), 'Cache-Control': 'private, max-age=60' } });
 }
 
 async function handleCacheLookup(request: Request, env: Env) {

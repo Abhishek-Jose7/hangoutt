@@ -1,21 +1,22 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import PageContainer from '@/components/shared/PageContainer';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { getGroupDetailsAction, startDetailsCollectionAction, getUserHistoryAction, archiveGroup, deleteGroup } from '@/actions/groups';
 import { submitBudget } from '@/actions/budgets';
 import { saveLocation, reverseGeocodeAction } from '@/actions/locations';
 import { submitMemberVibes, updateMemberPresenceAction, leaveGroup, removeMember } from '@/actions/members';
 import { generatePlan, getPlansForGroupAction } from '@/actions/planner';
 import { createVote, closeVoting, countVotes, getUserVoteForGroup } from '@/actions/votes';
-import { OutingFeedback } from '@/components/OutingFeedback';
-import LiveDayView from '@/components/LiveDayView';
+
+const OutingFeedback = dynamic(() => import('@/components/OutingFeedback').then((m) => m.OutingFeedback), { ssr: false });
+const LiveDayView = dynamic(() => import('@/components/LiveDayView'), { ssr: false });
 import { Users, DollarSign, MapPin, Sparkles, Share2, Shield, ArrowRight, Loader2, Heart, RefreshCw, Award, Vote, Check, X, Clock, Star, BookOpen, Map, Wallet, Coffee, Utensils, Trees, Cake, Gamepad2, List, Archive, Trash2, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
 import { useRouter, useParams } from 'next/navigation';
@@ -183,8 +184,12 @@ export default function GroupDetailsPage() {
   const [isCasting, setIsCasting] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [historyRecord, setHistoryRecord] = useState<any>(null);
+  const [isMutatingGroup, setIsMutatingGroup] = useState(false);
+  const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
   const statusRef = useRef<string | null>(null);
   const isPollingRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const isFormDirtyRef = useRef(false);
 
   const carouselRef = React.useRef<HTMLDivElement>(null);
 
@@ -199,34 +204,37 @@ export default function GroupDetailsPage() {
     }
   };
 
-  const loadData = async (isPoll = false) => {
+  const loadData = useCallback(async (isPoll = false) => {
     if (isPoll && isPollingRef.current) return;
     if (isPoll) isPollingRef.current = true;
+    const reqSeq = ++loadSeqRef.current;
     try {
       const res = await getGroupDetailsAction(groupId);
+      if (reqSeq !== loadSeqRef.current) return;
       if (res.success) {
         setData(res.data);
         if (res.data.group?.status) {
           statusRef.current = res.data.group.status;
         }
-        if (res.data.currentUser.budget) {
-          setBudgetVal(res.data.currentUser.budget.toString());
-        }
-        if (res.data.currentUser.travelIncluded !== undefined) {
-          setTravelIncluded(res.data.currentUser.travelIncluded);
-        }
-        if (res.data.currentUser.location) {
-          setLatVal(res.data.currentUser.location.lat.toString());
-          setLngVal(res.data.currentUser.location.lng.toString());
-          setAddressVal(res.data.currentUser.location.locationName || `${res.data.currentUser.location.lat}, ${res.data.currentUser.location.lng}`);
-        }
-
-        // Retrieve vibes of the current user from member registry
-        const currentMember = res.data.members.find((m: any) => m.userId === res.data.currentUser.id);
-        if (currentMember && currentMember.vibes) {
-          try {
-            setSelectedVibes(JSON.parse(currentMember.vibes));
-          } catch (_e) { }
+        // Preserve in-progress form edits during background polling
+        if (!isPoll || !isFormDirtyRef.current) {
+          if (res.data.currentUser.budget) {
+            setBudgetVal(res.data.currentUser.budget.toString());
+          }
+          if (res.data.currentUser.travelIncluded !== undefined) {
+            setTravelIncluded(res.data.currentUser.travelIncluded);
+          }
+          if (res.data.currentUser.location) {
+            setLatVal(res.data.currentUser.location.lat.toString());
+            setLngVal(res.data.currentUser.location.lng.toString());
+            setAddressVal(res.data.currentUser.location.locationName || `${res.data.currentUser.location.lat}, ${res.data.currentUser.location.lng}`);
+          }
+          const currentMember = res.data.members.find((m: any) => m.userId === res.data.currentUser.id);
+          if (currentMember && currentMember.vibes) {
+            try {
+              setSelectedVibes(JSON.parse(currentMember.vibes));
+            } catch (_e) { }
+          }
         }
 
         // If plans are generated, load plans, vote counts, and user's vote
@@ -235,8 +243,9 @@ export default function GroupDetailsPage() {
             getPlansForGroupAction(groupId),
             countVotes(groupId),
             getUserVoteForGroup(groupId),
-            ['COMPLETED', 'ARCHIVED'].includes(res.data.group.status) ? getUserHistoryAction() : Promise.resolve(null),
+            ['COMPLETED', 'ARCHIVED'].includes(res.data.group.status) ? getUserHistoryAction(50, 0) : Promise.resolve(null),
           ]);
+          if (reqSeq !== loadSeqRef.current) return;
 
           if (plansRes.success) {
             setPlans(plansRes.data);
@@ -260,13 +269,15 @@ export default function GroupDetailsPage() {
         toast.error(res.error.message || 'Failed to fetch group details');
       }
     } catch (err) {
-      console.error(err);
-      if (!isPoll) toast.error('Failed to load workspace.');
+      if (reqSeq === loadSeqRef.current && !isPoll) {
+        console.error(err);
+        toast.error('Failed to load workspace.');
+      }
     } finally {
       if (isPoll) isPollingRef.current = false;
       setLoading(false);
     }
-  };
+  }, [groupId]);
 
   useEffect(() => {
     const initialLoad = window.setTimeout(() => {
@@ -287,10 +298,25 @@ export default function GroupDetailsPage() {
       window.clearTimeout(initialLoad);
       clearInterval(interval);
     };
-  }, [groupId]);
+  }, [groupId, loadData]);
 
   const handleVoteCast = async (planId: string) => {
+    if (isCasting || userVotedPlanId === planId) return;
+    const prevVotedPlanId = userVotedPlanId;
+    const prevVotes = votes;
+
+    // Optimistic UI update before awaiting server vote write
     setIsCasting(true);
+    setUserVotedPlanId(planId);
+    setVotes((current) => {
+      const next = { ...current };
+      if (prevVotedPlanId && next[prevVotedPlanId]) {
+        next[prevVotedPlanId] = Math.max(0, next[prevVotedPlanId] - 1);
+      }
+      next[planId] = (next[planId] || 0) + 1;
+      return next;
+    });
+
     try {
       const res = await createVote({
         groupId: groupId,
@@ -298,26 +324,17 @@ export default function GroupDetailsPage() {
       });
 
       if (!res.success) {
+        setUserVotedPlanId(prevVotedPlanId);
+        setVotes(prevVotes);
         toast.error(res.error.message || 'Failed to submit vote');
-        setIsCasting(false);
         return;
       }
 
       toast.success('Vote cast successfully!');
-      setUserVotedPlanId(planId);
-
-      // Re-fetch tallies to ensure accuracy
-      const voteTalliesRes = await countVotes(groupId);
-      if (voteTalliesRes.success) {
-        const tallies = voteTalliesRes.data.reduce((acc: any, t: any) => {
-          acc[t.planId] = t.count;
-          return acc;
-        }, {});
-        setVotes(tallies);
-      }
-
-      await loadData();
+      await loadData(false);
     } catch (_err) {
+      setUserVotedPlanId(prevVotedPlanId);
+      setVotes(prevVotes);
       toast.error('An error occurred submitting your vote.');
     } finally {
       setIsCasting(false);
@@ -497,22 +514,25 @@ export default function GroupDetailsPage() {
         setIsSubmittingDetails(false);
         return;
       }
-      const budgetRes = await submitBudget({
-        groupId: groupId,
-        maxBudget: budgetAmount,
-        travelIncluded,
-      });
-
       const lat: number | undefined = parseFloat(latVal);
       const lng: number | undefined = parseFloat(lngVal);
-      const locationRes = await saveLocation({
-        groupId: groupId,
-        locationName: addressVal || "My Location",
-        lat,
-        lng,
-      });
 
-      const vibesRes = await submitMemberVibes(groupId, selectedVibes);
+      const [budgetRes, locationRes, vibesRes] = await Promise.all([
+        submitBudget({
+          groupId: groupId,
+          maxBudget: budgetAmount,
+          travelIncluded,
+        }),
+        saveLocation({
+          groupId: groupId,
+          locationName: addressVal || "My Location",
+          lat,
+          lng,
+        }),
+        submitMemberVibes(groupId, selectedVibes),
+      ]);
+
+      isFormDirtyRef.current = false;
 
       if (budgetRes.success && locationRes.success && vibesRes.success) {
         toast.success("Group details synced successfully!");
@@ -523,7 +543,7 @@ export default function GroupDetailsPage() {
           "Details failed to save";
         toast.error(errorMsg);
       }
-      await loadData();
+      await loadData(false);
     } catch (err) {
       console.error(err);
       toast.error("An error occurred during details submission.");
@@ -584,50 +604,75 @@ export default function GroupDetailsPage() {
   };
 
   const handleArchiveGroup = async () => {
+    if (isMutatingGroup) return;
     if (!confirm('Archive this group? Members can still view history but planning locks.')) return;
-    const res = await archiveGroup(groupId);
-    if (res.success) {
-      toast.success('Group archived.');
-      void loadData();
-    } else {
-      toast.error(res.error?.message || 'Failed to archive group.');
+    setIsMutatingGroup(true);
+    try {
+      const res = await archiveGroup(groupId);
+      if (res.success) {
+        toast.success('Group archived.');
+        void loadData(false);
+      } else {
+        toast.error(res.error?.message || 'Failed to archive group.');
+      }
+    } finally {
+      setIsMutatingGroup(false);
     }
   };
 
   const handleDeleteGroup = async () => {
+    if (isMutatingGroup) return;
     if (!confirm('Delete this group permanently?')) return;
-    const res = await deleteGroup(groupId);
-    if (res.success) {
-      toast.success('Group deleted.');
-      router.push('/groups');
-    } else {
-      toast.error(res.error?.message || 'Failed to delete group.');
+    setIsMutatingGroup(true);
+    try {
+      const res = await deleteGroup(groupId);
+      if (res.success) {
+        toast.success('Group deleted.');
+        router.push('/groups');
+      } else {
+        toast.error(res.error?.message || 'Failed to delete group.');
+      }
+    } finally {
+      setIsMutatingGroup(false);
     }
   };
 
   const handleLeaveGroup = async () => {
+    if (isMutatingGroup) return;
     if (!confirm('Leave this group? Your submitted preferences for this group will be cleared.')) return;
-    const res = await leaveGroup(groupId);
-    if (res.success) {
-      toast.success('Left group.');
-      router.push('/groups');
-    } else {
-      toast.error(res.error?.message || 'Failed to leave group.');
+    setIsMutatingGroup(true);
+    try {
+      const res = await leaveGroup(groupId);
+      if (res.success) {
+        toast.success('Left group.');
+        router.push('/groups');
+      } else {
+        toast.error(res.error?.message || 'Failed to leave group.');
+      }
+    } finally {
+      setIsMutatingGroup(false);
     }
   };
 
   const handleRemoveMember = async (targetUserId: string, memberName: string) => {
+    if (removingMemberId === targetUserId) return;
     if (!confirm(`Remove ${memberName} from this group?`)) return;
-    const res = await removeMember(groupId, targetUserId);
-    if (res.success) {
-      toast.success(`Removed ${memberName}.`);
-      void loadData();
-    } else {
-      toast.error(res.error?.message || 'Failed to remove member.');
+    setRemovingMemberId(targetUserId);
+    try {
+      const res = await removeMember(groupId, targetUserId);
+      if (res.success) {
+        toast.success(`Removed ${memberName}.`);
+        void loadData(false);
+      } else {
+        toast.error(res.error?.message || 'Failed to remove member.');
+      }
+    } finally {
+      setRemovingMemberId(null);
     }
   };
 
   const toggleVibe = (vibe: string) => {
+    isFormDirtyRef.current = true;
     setSelectedVibes(prev =>
       prev.includes(vibe) ? prev.filter(v => v !== vibe) : [...prev, vibe]
     );
@@ -731,6 +776,7 @@ export default function GroupDetailsPage() {
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={isMutatingGroup}
                     onClick={handleArchiveGroup}
                     className="border-[#353534] bg-[#1c1b1b]/55 hover:bg-stone-900 text-neutral-400 hover:text-amber-400 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-3 py-2 gap-1.5 cursor-pointer"
                     title="Archive group"
@@ -742,6 +788,7 @@ export default function GroupDetailsPage() {
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={isMutatingGroup}
                   onClick={handleDeleteGroup}
                   className="border-red-900/40 bg-red-950/30 hover:bg-red-950/60 text-red-400 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-3 py-2 gap-1.5 cursor-pointer"
                   title="Delete group"
@@ -754,6 +801,7 @@ export default function GroupDetailsPage() {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={isMutatingGroup}
                 onClick={handleLeaveGroup}
                 className="border-[#353534] bg-[#1c1b1b]/55 hover:bg-stone-900 text-neutral-400 hover:text-red-400 text-[10px] font-mono font-bold uppercase tracking-widest rounded-[4px] px-3 py-2 gap-1.5 cursor-pointer"
               >
@@ -845,7 +893,7 @@ export default function GroupDetailsPage() {
                           </h3>
 
                           <div className="flex flex-col items-stretch justify-start py-2 space-y-3">
-                            {winner.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number) => (
+                            {[...(winner.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number) => (
                               <React.Fragment key={sIdx}>
                                 <div className="flex items-start gap-4 p-4 bg-[#1c1b1b] border border-[#353534] rounded-[4px]">
                                   <span className="flex h-6 w-6 items-center justify-center rounded-[4px] bg-[#00E1AB]/10 text-[#00E1AB] text-xs font-mono font-bold border border-[#00E1AB]/20 shrink-0">
@@ -905,7 +953,7 @@ export default function GroupDetailsPage() {
                         historyId={historyRecord.id}
                         groupId={groupId}
                         planId={winner?.id}
-                        slots={(winner?.slots ?? []).sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => ({
+                        slots={[...(winner?.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => ({
                           id: s.id,
                           name: s.name,
                           placeId: s.venueId,
@@ -1288,7 +1336,7 @@ export default function GroupDetailsPage() {
                   {plans.map((plan, idx) => {
                     const voteCount = votes[plan.id] || 0;
                     const isFeatured = idx === 0;
-                    const placesText = plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => s.name).join(' → ') || 'No places specified';
+                    const placesText = [...(plan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((s: any) => s.name).join(' → ') || 'No places specified';
 
                     return (
                       <Card
@@ -1371,7 +1419,7 @@ export default function GroupDetailsPage() {
                             <h4 className="text-[9px] font-mono font-bold uppercase tracking-widest text-[#DC143C] mb-3.5">ITINERARY TIMELINE</h4>
 
                             <div className="relative border-l border-dashed border-[#DC143C]/35 pl-4 ml-1.5 space-y-4">
-                              {plan.slots?.sort((a: any, b: any) => a.slotOrder - b.slotOrder).slice(0, 2).map((slot: any, sIdx: number) => (
+                              {[...(plan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).slice(0, 2).map((slot: any, sIdx: number) => (
                                 <div key={sIdx} className="relative flex justify-between items-start gap-2.5">
                                   <span className="absolute -left-[26px] top-0.5 w-[20px] h-[20px] flex items-center justify-center bg-[#0e0e0e] border border-[#DC143C] text-[#DC143C] text-[9.5px] font-mono rounded-full shrink-0 font-bold">
                                     {slot.slotOrder}
@@ -1649,8 +1697,9 @@ export default function GroupDetailsPage() {
                           {isAdmin && member.userId !== currentUser.id && member.role !== 'ADMIN' && (
                             <button
                               type="button"
+                              disabled={removingMemberId === member.userId}
                               onClick={() => handleRemoveMember(member.userId, member.name)}
-                              className="p-1 rounded text-neutral-600 hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
+                              className="p-1 rounded text-neutral-600 hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer disabled:opacity-40"
                               title={`Remove ${member.name}`}
                             >
                               <X className="h-3 w-3" />

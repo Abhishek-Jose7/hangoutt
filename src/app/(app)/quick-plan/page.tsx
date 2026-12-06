@@ -105,6 +105,7 @@ export default function QuickPlanPage() {
   });
 
   async function generate(isReRoll = false) {
+    if (loading) return;
     if (!location.trim()) {
       const msg = 'Add a neighbourhood, landmark, or place in Mumbai, Navi Mumbai, or Thane.';
       setPlanError(msg);
@@ -149,16 +150,28 @@ export default function QuickPlanPage() {
   }
 
   async function save(plan: any) {
+    if (savingId || savedIds.has(plan.id)) return;
     setSavingId(plan.id);
+    // Optimistically mark saved immediately before server response arrives
+    setSavedIds((current) => new Set(current).add(plan.id));
     try {
       const result = await saveQuickPlanAction(plan, buildInput(lastSeedRef.current));
       if (!result.success) {
+        setSavedIds((current) => {
+          const next = new Set(current);
+          next.delete(plan.id);
+          return next;
+        });
         toast.error(result.error?.message || 'Could not save plan.');
         return;
       }
-      setSavedIds((current) => new Set(current).add(plan.id));
       toast.success('Saved to history.');
     } catch {
+      setSavedIds((current) => {
+        const next = new Set(current);
+        next.delete(plan.id);
+        return next;
+      });
       toast.error('Could not save plan.');
     } finally {
       setSavingId(null);

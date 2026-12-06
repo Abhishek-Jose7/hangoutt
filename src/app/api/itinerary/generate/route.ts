@@ -7,19 +7,29 @@ import { plannerService } from '@/lib/services/planner.service';
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  const reqStart = performance.now();
+  const withTiming = (res: NextResponse) => {
+    const dur = Math.round(performance.now() - reqStart);
+    res.headers.set('Server-Timing', `generate;dur=${dur}`);
+    if (dur > 4000) {
+      console.warn(`[API /itinerary/generate] slow request completed in ${dur}ms`);
+    }
+    return res;
+  };
+
   try {
     // 1. Parse request payload
     const body = await req.json();
     const { groupId } = body;
 
     if (!groupId) {
-      return NextResponse.json(
+      return withTiming(NextResponse.json(
         {
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'groupId is required in request body.' },
         },
         { status: 400 }
-      );
+      ));
     }
 
     // Extract client IP for rate-limit accounting. Prefer forwarded headers
@@ -37,25 +47,25 @@ export async function POST(req: NextRequest) {
         ip,
         email: apiUser.email,
       });
-      return apiResponse.toNextSuccess(result.plans);
+      return withTiming(apiResponse.toNextSuccess(result.plans));
     }
 
     const user = await getCurrentUser();
     const { memberRepository } = await import('@/lib/repositories/member.repository');
     const membership = await memberRepository.getMember(groupId, user.id);
     if (!membership) {
-      return NextResponse.json(
+      return withTiming(NextResponse.json(
         { success: false, error: { code: 'FORBIDDEN', message: 'You must be a group member to generate itineraries.' } },
         { status: 403 }
-      );
+      ));
     }
     const result = await plannerService.generatePlan(user.id, groupId, [], {
       clerkId: user.clerkId,
       ip,
       email: (user as any).email,
     });
-    return apiResponse.toNextSuccess(result.plans);
+    return withTiming(apiResponse.toNextSuccess(result.plans));
   } catch (err) {
-    return apiResponse.toNextError(err);
+    return withTiming(apiResponse.toNextError(err));
   }
 }

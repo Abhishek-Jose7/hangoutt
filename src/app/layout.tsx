@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Cinzel, Playfair_Display, Space_Grotesk, Instrument_Serif, JetBrains_Mono } from 'next/font/google';
 import { ClerkProvider } from '@clerk/nextjs';
 import { Analytics } from '@vercel/analytics/next';
+import { SpeedInsights } from '@vercel/speed-insights/next';
 import { Toaster } from '@/components/ui/sonner';
 import './globals.css';
 
@@ -55,14 +56,11 @@ export default function RootLayout({
         lang="en"
         className={`${cinzel.variable} ${playfair.variable} ${spaceGrotesk.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
       >
-        <head>
-          <link rel="preconnect" href="https://server.arcgisonline.com" crossOrigin="anonymous" />
-          <link rel="preconnect" href="https://services.arcgisonline.com" crossOrigin="anonymous" />
-        </head>
         <body className="min-h-full flex flex-col bg-background text-foreground font-sans overflow-x-clip">
           {children}
           <Toaster theme="dark" richColors position="bottom-right" />
           <Analytics />
+          <SpeedInsights />
         </body>
       </html>
     </ClerkProvider>

@@ -1,5 +1,3 @@
-'use client';
-
 import React from 'react';
 import Navbar from '@/components/shared/Navbar';
 import BottomNavigation from '@/components/shared/BottomNavigation';
@@ -17,7 +15,7 @@ export default function AppShellLayout({
       <div className="relative z-10 flex flex-col min-h-screen">
         {/* Top Header */}
         <Navbar />
-        
+
         <div className="flex flex-1 relative justify-center">
           {/* Core Content Body */}
           <main className="flex-1 min-w-0 flex flex-col md:pl-0 max-w-7xl w-full">

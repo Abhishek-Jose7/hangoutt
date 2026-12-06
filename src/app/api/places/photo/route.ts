@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db/client';
 import { places, placeCategories } from '@/lib/db/schema';
 import { eq, and, isNotNull } from 'drizzle-orm';
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
       const cleanBase = normalizedBase?.replace(/\/$/, '');
       const workerUrl = `${cleanBase}/api/places/photo?${queryParam}&maxwidth=${maxWidth}`;
 
-      const workerRes = await fetch(workerUrl);
+      const workerRes = await fetch(workerUrl, { signal: AbortSignal.timeout(6_000) });
       if (workerRes.ok) {
         const imageBuffer = Buffer.from(await workerRes.arrayBuffer());
         return new Response(imageBuffer, {
@@ -80,9 +80,19 @@ export async function GET(req: NextRequest) {
         .limit(1);
       fallbackCategory = catRow[0]?.category;
     }
-    return Response.redirect(getCategoryImageUrl(fallbackCategory), 307);
+    return NextResponse.redirect(getCategoryImageUrl(fallbackCategory), {
+      status: 307,
+      headers: {
+        'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400',
+      },
+    });
   } catch (err: any) {
     console.error('[PHOTO PROXY ERROR]', err);
-    return Response.redirect(getCategoryImageUrl(), 307);
+    return NextResponse.redirect(getCategoryImageUrl(), {
+      status: 307,
+      headers: {
+        'Cache-Control': 'public, max-age=300, s-maxage=3600',
+      },
+    });
   }
 }

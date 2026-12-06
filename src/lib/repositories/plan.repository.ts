@@ -41,14 +41,19 @@ export const planRepository = {
 
     const planIds = groupPlans.map((p: any) => p.id);
 
-    // 2. Fetch all slots for these plans
-    const slots = await db
-      .select()
-      .from(planSlots)
-      .where(sql`plan_id IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`)
-      .orderBy(planSlots.slotOrder);
+    // Fetch slots and member travel metrics in parallel
+    const [slots, travelMetrics] = await Promise.all([
+      db
+        .select()
+        .from(planSlots)
+        .where(sql`plan_id IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`)
+        .orderBy(planSlots.slotOrder),
+      db
+        .select()
+        .from(memberTravelMetrics)
+        .where(sql`plan_id IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`),
+    ]);
 
-    // Group slots by planId
     const slotsMap = slots.reduce((acc: any, slot: any) => {
       if (!acc[slot.planId]) {
         acc[slot.planId] = [];
@@ -57,13 +62,6 @@ export const planRepository = {
       return acc;
     }, {} as Record<string, PlanSlot[]>);
 
-    // 3. Fetch member travel metrics for these plans
-    const travelMetrics = await db
-      .select()
-      .from(memberTravelMetrics)
-      .where(sql`plan_id IN (${sql.join(planIds.map((id: any) => sql`${id}`), sql`, `)})`);
-
-    // Group travel metrics by planId
     const travelMetricsMap = travelMetrics.reduce((acc: any, metric: any) => {
       if (!acc[metric.planId]) {
         acc[metric.planId] = [];
@@ -101,16 +99,17 @@ export const planRepository = {
     
     if (!planResult[0]) return undefined;
 
-    const slots = await db
-      .select()
-      .from(planSlots)
-      .where(eq(planSlots.planId, planId))
-      .orderBy(planSlots.slotOrder);
-
-    const travelMetrics = await db
-      .select()
-      .from(memberTravelMetrics)
-      .where(eq(memberTravelMetrics.planId, planId));
+    const [slots, travelMetrics] = await Promise.all([
+      db
+        .select()
+        .from(planSlots)
+        .where(eq(planSlots.planId, planId))
+        .orderBy(planSlots.slotOrder),
+      db
+        .select()
+        .from(memberTravelMetrics)
+        .where(eq(memberTravelMetrics.planId, planId)),
+    ]);
 
     let parsedWhyRecommended: string[] = [];
     if (planResult[0].whyRecommended) {

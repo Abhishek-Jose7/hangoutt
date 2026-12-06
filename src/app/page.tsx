@@ -1,19 +1,10 @@
 'use client';
 
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { preload } from 'react-dom';
 import Link from 'next/link';
 import Image from 'next/image';
-import dynamic from 'next/dynamic';
-
-const Map = dynamic(() => import('@/components/Map'), {
-  ssr: false,
-  loading: () => (
-    <div className="absolute inset-0 w-full h-full flex flex-col items-center justify-center bg-stone-950 border border-stone-850 z-0">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#DC143C] mb-2" />
-      <span className="text-stone-500 font-mono text-[10px] uppercase tracking-widest">Booting Cartography Engine...</span>
-    </div>
-  ),
-});
+import Map from '@/components/Map';
 import { useAuth } from '@clerk/nextjs';
 import {
   Plus,
@@ -64,9 +55,8 @@ function ScrollReveal({
     <div
       ref={ref}
       style={delayMs ? { transitionDelay: `${delayMs}ms` } : undefined}
-      className={`transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
-        isVisible ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0'
-      } ${className}`}
+      className={`transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${isVisible ? 'translate-y-0 opacity-100' : 'translate-y-6 opacity-0'
+        } ${className}`}
     >
       {children}
     </div>
@@ -186,11 +176,10 @@ function InteractiveMidpointConsole() {
                 key={corridor.id}
                 type="button"
                 onClick={() => setCorridorId(corridor.id)}
-                className={`px-3.5 py-2 rounded-[8px] font-mono text-[10px] tracking-[0.16em] uppercase transition-all duration-200 cursor-pointer border ${
-                  selected
-                    ? 'bg-stone-900 text-white border-[#DC143C]/60 shadow-[0_0_16px_rgba(220,20,60,0.2)]'
-                    : 'bg-[#0D0A08]/80 text-neutral-400 border-stone-850 hover:text-white hover:border-stone-700'
-                }`}
+                className={`px-3.5 py-2 rounded-[8px] font-mono text-[10px] tracking-[0.16em] uppercase transition-all duration-200 cursor-pointer border ${selected
+                  ? 'bg-stone-900 text-white border-[#DC143C]/60 shadow-[0_0_16px_rgba(220,20,60,0.2)]'
+                  : 'bg-[#0D0A08]/80 text-neutral-400 border-stone-850 hover:text-white hover:border-stone-700'
+                  }`}
               >
                 {corridor.label}
               </button>
@@ -413,35 +402,31 @@ function ProtocolSequence({
               key={step.num}
               id={`protocol-step-${idx}`}
               ref={(el) => onRegisterStepNode(idx, el)}
-              className={`timeline-step relative transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                isCurrent ? 'opacity-100 translate-x-0' : isPassed ? 'opacity-80' : 'opacity-50'
-              }`}
+              className={`timeline-step relative transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${isCurrent ? 'opacity-100 translate-x-0' : isPassed ? 'opacity-80' : 'opacity-50'
+                }`}
             >
               {/* Circular Node Badge on Spine (Matches Map.tsx beacons) */}
               <div
-                className={`absolute -left-[34px] sm:-left-[44px] top-7 w-7 h-7 rounded-full flex items-center justify-center text-[9px] font-mono font-bold transition-all duration-300 border-2 ${
-                  isCurrent
-                    ? 'bg-[#2a0b12] text-white border-[#DC143C] shadow-[0_0_12px_rgba(220,20,60,0.65)] scale-110'
-                    : isPassed
-                      ? 'bg-[#18392B] text-[#00E5A0] border-[#00E5A0]'
-                      : 'bg-stone-950 text-neutral-500 border-stone-800'
-                }`}
+                className={`absolute -left-[34px] sm:-left-[44px] top-7 w-7 h-7 rounded-full flex items-center justify-center text-[9px] font-mono font-bold transition-all duration-300 border-2 ${isCurrent
+                  ? 'bg-[#2a0b12] text-white border-[#DC143C] shadow-[0_0_12px_rgba(220,20,60,0.65)] scale-110'
+                  : isPassed
+                    ? 'bg-[#18392B] text-[#00E5A0] border-[#00E5A0]'
+                    : 'bg-stone-950 text-neutral-500 border-stone-800'
+                  }`}
               >
                 {step.num}
               </div>
 
               <div
-                className={`bg-stone-950/85 backdrop-blur-md rounded-[12px] p-6 sm:p-7 border transition-colors duration-300 ${
-                  isCurrent
-                    ? 'border-[#DC143C]/45 shadow-[0_16px_45px_rgba(0,0,0,0.65)]'
-                    : 'border-stone-850 hover:border-stone-800'
-                }`}
+                className={`bg-stone-950/85 backdrop-blur-md rounded-[12px] p-6 sm:p-7 border transition-colors duration-300 ${isCurrent
+                  ? 'border-[#DC143C]/45 shadow-[0_16px_45px_rgba(0,0,0,0.65)]'
+                  : 'border-stone-850 hover:border-stone-800'
+                  }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <span
-                    className={`font-mono text-[9.5px] font-bold uppercase tracking-[0.24em] ${
-                      isCurrent ? 'text-[#DC143C]' : 'text-[#00E5A0]'
-                    }`}
+                    className={`font-mono text-[9.5px] font-bold uppercase tracking-[0.24em] ${isCurrent ? 'text-[#DC143C]' : 'text-[#00E5A0]'
+                      }`}
                   >
                     {step.num} / {step.phase}
                   </span>
@@ -619,7 +604,35 @@ const CATEGORIES = [
   'Sport Centers',
 ];
 
+const INITIAL_VENUE_PIN = ALL_VENUE_PINS.find((v) => v.id === 'cafes-01') ?? ALL_VENUE_PINS[0];
+
+// Preload the central Bandra West z=14 tiles around Subko Coffee so they hit <head> at t=0
+// and match MapLibre's HTMLImageElement (crossOrigin="anonymous") cache immediately on mount.
+const HERO_PRELOAD_TILES = (() => {
+  const z = 14;
+  const n = 2 ** z;
+  const cx = Math.floor(((INITIAL_VENUE_PIN.lng + 180) / 360) * n);
+  const latRad = (INITIAL_VENUE_PIN.lat * Math.PI) / 180;
+  const cy = Math.floor(((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2) * n);
+  const base = 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas';
+  const urls: string[] = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      urls.push(`${base}/World_Dark_Gray_Base/MapServer/tile/${z}/${cy + dy}/${cx + dx}`);
+    }
+  }
+  for (let dy = 0; dy <= 1; dy++) {
+    for (let dx = 0; dx <= 1; dx++) {
+      urls.push(`${base}/World_Dark_Gray_Reference/MapServer/tile/${z}/${cy + dy}/${cx + dx}`);
+    }
+  }
+  return urls;
+})();
+
 export default function HomePage() {
+  for (const tileUrl of HERO_PRELOAD_TILES) {
+    preload(tileUrl, { as: 'image', crossOrigin: 'anonymous' });
+  }
   const { isSignedIn } = useAuth();
   const [activeCategory, setActiveCategory] = useState<string>('Cafes');
   const [selectedPinId, setSelectedPinId] = useState<string>('cafes-01');
@@ -627,30 +640,23 @@ export default function HomePage() {
   const [weather, setWeather] = useState<{ temp: number; windSpeed: number; windDirection: string } | null>(null);
   const [selectedCatalogIndex, setSelectedCatalogIndex] = useState<number>(0);
 
-  // Smooth RAF-interpolated continuous scroll progress & active protocol step
-  const topProgressRef = useRef<HTMLDivElement>(null);
+  // Smooth RAF-interpolated vertical protocol timeline & active step
   const timelineFillRef = useRef<HTMLDivElement>(null);
   const stepsSectionRef = useRef<HTMLElement>(null);
   const stepNodeRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [activeStep, setActiveStep] = useState<number>(0);
   const activeStepRef = useRef<number>(0);
 
-  const registerStepNode = (idx: number, el: HTMLDivElement | null) => {
+  const registerStepNode = useCallback((idx: number, el: HTMLDivElement | null) => {
     stepNodeRefs.current[idx] = el;
-  };
+  }, []);
 
   useEffect(() => {
     let rafId = 0;
-    let currentPagePct = 0;
-    let targetPagePct = 0;
     let currentTimelinePct = 0.15;
     let targetTimelinePct = 0.15;
 
     const computeTargets = () => {
-      const doc = document.documentElement;
-      const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
-      targetPagePct = Math.min(1, Math.max(0, window.scrollY / maxScroll));
-
       if (stepsSectionRef.current) {
         const rect = stepsSectionRef.current.getBoundingClientRect();
         const viewportH = window.innerHeight;
@@ -678,20 +684,13 @@ export default function HomePage() {
     };
 
     const tick = () => {
-      currentPagePct += (targetPagePct - currentPagePct) * 0.16;
       currentTimelinePct += (targetTimelinePct - currentTimelinePct) * 0.16;
 
-      if (topProgressRef.current) {
-        topProgressRef.current.style.transform = `scaleX(${currentPagePct.toFixed(4)})`;
-      }
       if (timelineFillRef.current) {
         timelineFillRef.current.style.transform = `scaleY(${currentTimelinePct.toFixed(4)})`;
       }
 
-      if (
-        Math.abs(targetPagePct - currentPagePct) > 0.0005 ||
-        Math.abs(targetTimelinePct - currentTimelinePct) > 0.0005
-      ) {
+      if (Math.abs(targetTimelinePct - currentTimelinePct) > 0.0005) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         rafId = 0;
@@ -706,11 +705,7 @@ export default function HomePage() {
     };
 
     computeTargets();
-    currentPagePct = targetPagePct;
     currentTimelinePct = targetTimelinePct;
-    if (topProgressRef.current) {
-      topProgressRef.current.style.transform = `scaleX(${currentPagePct.toFixed(4)})`;
-    }
     if (timelineFillRef.current) {
       timelineFillRef.current.style.transform = `scaleY(${currentTimelinePct.toFixed(4)})`;
     }
@@ -724,9 +719,10 @@ export default function HomePage() {
     };
   }, []);
 
-  // Map zoom and center states (Centered on Mumbai)
-  const [mapCenter, setMapCenter] = useState<[number, number]>([72.895, 19.076]);
-  const [mapZoom, setMapZoom] = useState<number>(11);
+  // Initialize camera directly on the first active venue at zoom 13.2 (round(13.2+1)=z14)
+  // to avoid z11 -> z13.5 startup fly-in and fetch ~4x fewer initial tiles than zoom 13.5 (z15).
+  const [mapCenter, setMapCenter] = useState<[number, number]>([INITIAL_VENUE_PIN.lng, INITIAL_VENUE_PIN.lat]);
+  const [mapZoom, setMapZoom] = useState<number>(13.2);
 
   // Filter spots belonging to the currently active category
   const filteredPins = useMemo(() => {
@@ -751,10 +747,13 @@ export default function HomePage() {
   // Synchronize map center and zoom when the active venue changes
   useEffect(() => {
     if (activeVenue) {
-      const center: [number, number] = [activeVenue.lng, activeVenue.lat];
+      const nextLng = activeVenue.lng;
+      const nextLat = activeVenue.lat;
       queueMicrotask(() => {
-        setMapCenter(center);
-        setMapZoom(13.5);
+        setMapCenter((prev) =>
+          Math.abs(prev[0] - nextLng) < 1e-6 && Math.abs(prev[1] - nextLat) < 1e-6 ? prev : [nextLng, nextLat]
+        );
+        setMapZoom((prev) => (Math.abs(prev - 13.2) < 1e-4 ? prev : 13.2));
       });
     }
   }, [activeVenue]);
@@ -809,14 +808,18 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    let isMounted = true;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 4_000);
 
     async function fetchWeather() {
       try {
-        const response = await fetch('https://api.open-meteo.com/v1/forecast?latitude=19.076&longitude=72.8777&current=temperature_2m,wind_speed_10m,wind_direction_10m&timezone=Asia%2FKolkata');
+        const response = await fetch(
+          'https://api.open-meteo.com/v1/forecast?latitude=19.076&longitude=72.8777&current=temperature_2m,wind_speed_10m,wind_direction_10m&timezone=Asia%2FKolkata',
+          { signal: controller.signal }
+        );
         if (!response.ok) return;
         const data = await response.json();
-        if (!isMounted || !data?.current) return;
+        if (controller.signal.aborted || !data?.current) return;
 
         const directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
         const directionIndex = Math.round((Number(data.current.wind_direction_10m || 0) % 360) / 45) % directions.length;
@@ -826,27 +829,21 @@ export default function HomePage() {
           windDirection: directions[directionIndex],
         });
       } catch {
-        // Keep the telemetry widget readable if live weather is blocked.
+        // Keep the telemetry widget readable if live weather is blocked or times out.
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     }
 
     fetchWeather();
     return () => {
-      isMounted = false;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, []);
 
   return (
     <div className="flex flex-col min-h-screen bg-[#0A0A0C] text-foreground font-sans selection:bg-[#DC143C]/20 selection:text-[#DC143C]">
-      {/* Fixed 2px Scroll Telemetry Bar (GPU scaleX, zero re-render jitter) */}
-      <div className="fixed top-0 left-0 right-0 h-[2px] z-50 pointer-events-none bg-transparent">
-        <div
-          ref={topProgressRef}
-          style={{ transform: 'scaleX(0)', transformOrigin: 'left' }}
-          className="h-full w-full bg-gradient-to-r from-[#DC143C] via-[#FB7185] to-[#00E5A0] will-change-transform"
-        />
-      </div>
-
       {/* ── SECTION 1: FULL VIEWPORT INTERACTIVE MAP CONSOLE (HERO) ── */}
       <section className="h-screen w-full relative overflow-hidden bg-[#0D0A08] z-20">
 
@@ -985,7 +982,7 @@ export default function HomePage() {
               className="flex items-center gap-4 px-5 py-3.5 border border-stone-850 bg-stone-950/90 backdrop-blur-md text-left transition-all duration-300 cursor-pointer hover:border-[#00E5A0]/40 hover:bg-stone-900/90 opacity-85 hover:opacity-100 hover:scale-[1.02] rounded-[12px] w-full"
             >
               <div className="relative w-10 h-10 flex-shrink-0">
-                <img src={venue.image} alt={venue.name} loading="lazy" decoding="async" width={40} height={40} className="w-full h-full rounded-full object-cover grayscale border-2 border-[#00E5A0]" />
+                <img src={venue.image} alt={venue.name} loading="eager" decoding="async" width={40} height={40} className="w-full h-full rounded-full object-cover grayscale border-2 border-[#00E5A0]" />
                 <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-[8.5px] font-mono font-bold bg-[#18392B] text-[#00E5A0] border-2 border-[#00E5A0]">{venue.num}</span>
               </div>
               <div className="space-y-1 flex-1 min-w-0">
@@ -1018,7 +1015,7 @@ export default function HomePage() {
             <Card className="p-3 bg-stone-950/95 border border-stone-800/80 shadow-[0_20px_50px_rgba(0,0,0,0.85)] flex flex-col justify-between w-full sm:w-[380px] h-[140px] sm:h-[145px] backdrop-blur-md rounded-[12px] text-left">
               <div className="flex gap-3 items-start">
                 <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-[8px] overflow-hidden flex-shrink-0 border border-stone-800">
-                  <img src={activeVenue.image} alt={activeVenue.name} loading="lazy" decoding="async" width={64} height={64} className="w-full h-full object-cover grayscale opacity-85" />
+                  <img src={activeVenue.image} alt={activeVenue.name} loading="eager" decoding="async" width={64} height={64} className="w-full h-full object-cover grayscale opacity-85" />
                   <div className="absolute inset-0 bg-[#DC143C]/10 mix-blend-color" />
                 </div>
                 <div className="space-y-0.5 flex-1 min-w-0">
@@ -1069,7 +1066,7 @@ export default function HomePage() {
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 cartography-contours z-0" />
 
         {/* ── SECTION 2: SPATIAL CAPABILITIES BENTO (HERO CONSOLE STYLE) ── */}
-        <section id="about" className="relative pt-24 pb-20 md:pt-32 md:pb-28 z-10">
+        <section id="about" style={{ contentVisibility: 'auto', containIntrinsicSize: '760px' }} className="relative pt-24 pb-20 md:pt-32 md:pb-28 z-10">
           <div id="features" className="mx-auto max-w-7xl px-6 sm:px-10 lg:px-14 space-y-12">
             <ScrollReveal className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
               <div className="space-y-3 max-w-2xl">
@@ -1130,11 +1127,10 @@ export default function HomePage() {
                             key={spot.num}
                             type="button"
                             onClick={() => setSelectedCatalogIndex(idx)}
-                            className={`flex items-center gap-4 px-4 py-3 border text-left transition-all duration-300 cursor-pointer rounded-[12px] w-full ${
-                              isPicked
-                                ? 'border-[#00E5A0]/50 bg-stone-900/90 opacity-100'
-                                : 'border-stone-850 bg-[#0D0A08]/85 opacity-80 hover:opacity-100 hover:border-stone-700'
-                            }`}
+                            className={`flex items-center gap-4 px-4 py-3 border text-left transition-all duration-300 cursor-pointer rounded-[12px] w-full ${isPicked
+                              ? 'border-[#00E5A0]/50 bg-stone-900/90 opacity-100'
+                              : 'border-stone-850 bg-[#0D0A08]/85 opacity-80 hover:opacity-100 hover:border-stone-700'
+                              }`}
                           >
                             <div className="relative w-10 h-10 flex-shrink-0">
                               <Image
@@ -1250,7 +1246,7 @@ export default function HomePage() {
         </section>
 
         {/* ── SECTION 3: CONTINUOUS PROTOCOL SEQUENCE (MATCHES HERO RAIL) ── */}
-        <section ref={stepsSectionRef} id="steps" className="relative py-20 md:py-28 z-10">
+        <section ref={stepsSectionRef} id="steps" style={{ contentVisibility: 'auto', containIntrinsicSize: '720px' }} className="relative py-20 md:py-28 z-10">
           <div className="mx-auto max-w-7xl px-6 sm:px-10 lg:px-14">
             <ProtocolSequence
               timelineFillRef={timelineFillRef}
@@ -1261,7 +1257,7 @@ export default function HomePage() {
         </section>
 
         {/* ── SECTION 4: DISPATCH TERMINAL CTA (MATCHED TO HERO CONSOLE) ── */}
-        <section id="cta" className="relative pt-14 pb-24 md:pt-20 md:pb-32 z-10">
+        <section id="cta" style={{ contentVisibility: 'auto', containIntrinsicSize: '460px' }} className="relative pt-14 pb-24 md:pt-20 md:pb-32 z-10">
           <div className="mx-auto max-w-7xl px-6 sm:px-10 lg:px-14">
             <ScrollReveal>
               <div className="relative overflow-hidden rounded-[16px] bg-stone-950/90 border border-stone-800/80 backdrop-blur-md p-8 sm:p-14 lg:p-16 shadow-[0_24px_80px_rgba(0,0,0,0.75)]">

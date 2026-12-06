@@ -79,19 +79,23 @@ export function recordCost(input: RecordCostInput): void {
       cacheHit: input.cacheHit,
     });
 
-    // Best-effort DB persistence via the worker.
-    void apiCostRecord({
-      userId: userId ?? null,
-      groupId: groupId ?? null,
-      operation: input.operation,
-      provider: input.provider,
-      units,
-      costCents,
-      cacheHit: input.cacheHit,
-      metadata: {
-        ...(input.metadata ?? {}),
-        millicents: exactMillicents,
-      },
+    // Best-effort background DB persistence via the worker (survives serverless exit).
+    void import('../utils/background').then(({ runInBackground }) => {
+      runInBackground(() =>
+        apiCostRecord({
+          userId: userId ?? null,
+          groupId: groupId ?? null,
+          operation: input.operation,
+          provider: input.provider,
+          units,
+          costCents,
+          cacheHit: input.cacheHit,
+          metadata: {
+            ...(input.metadata ?? {}),
+            millicents: exactMillicents,
+          },
+        })
+      );
     });
   } catch {
     // Never let cost recording crash the caller.

@@ -38,9 +38,9 @@ export const voteRepository = {
     return result[0];
   },
 
-  async findByGroupAndUser(groupId: string, userId: string): Promise<Vote | undefined> {
+  async findByGroupAndUser(groupId: string, userId: string): Promise<Pick<Vote, 'id' | 'planId'> | undefined> {
     const result = await db
-      .select()
+      .select({ id: votes.id, planId: votes.planId })
       .from(votes)
       .where(and(eq(votes.groupId, groupId), eq(votes.userId, userId)))
       .limit(1);

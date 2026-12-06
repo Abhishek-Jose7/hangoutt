@@ -71,6 +71,8 @@ export default function AdminPlacesPage() {
   const [editingPlaceId, setEditingPlaceId] = useState<string | null>(null);
   const [formValues, setFormValues] = useState(initialFormValues);
   const [actionLoading, setActionLoading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const fetchSeqRef = React.useRef(0);
 
   const startEdit = (place: PlaceData) => {
     setEditingPlaceId(place.id);
@@ -93,11 +95,14 @@ export default function AdminPlacesPage() {
   };
 
   const handleDelete = async (placeId: string) => {
+    if (deletingId === placeId) return;
     if (!confirm('Are you sure you want to delete this place? This will permanently remove it from both local SQLite and remote D1 databases.')) {
       return;
     }
+    setDeletingId(placeId);
     const previousPlaces = [...places];
     setPlaces(prev => prev.filter(p => p.id !== placeId));
+    setTotalPlaces(t => Math.max(0, t - 1));
     try {
       const res = await deletePlaceAction(placeId);
       if (res.success) {
@@ -105,11 +110,15 @@ export default function AdminPlacesPage() {
       } else {
         toast.error(res.error?.message || 'Failed to delete place.');
         setPlaces(previousPlaces);
+        setTotalPlaces(t => t + 1);
       }
     } catch (err) {
       console.error('Delete action failed:', err);
       toast.error('An unexpected error occurred during deletion.');
       setPlaces(previousPlaces);
+      setTotalPlaces(t => t + 1);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -185,18 +194,21 @@ export default function AdminPlacesPage() {
     }
   };
 
-  const fetchPlaces = async (targetPage = page) => {
+  const fetchPlaces = React.useCallback(async (targetPage = page) => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
-      const apiSort = sortField === 'mandatoryCost' ? 'name' : sortField;
       const res = await getAdminPlacesPaginated({
         page: targetPage,
         pageSize,
         q: debouncedSearch,
         category: selectedCategory,
         visibility: visibilityFilter,
-        sort: apiSort,
+        sort: sortField,
+        sortOrder,
       });
+      // Ignore out-of-order responses from earlier searches/filters
+      if (seq !== fetchSeqRef.current) return;
       if (res.success) {
         setPlaces(res.data.items);
         setTotalPlaces(res.data.total);
@@ -206,28 +218,15 @@ export default function AdminPlacesPage() {
         toast.error(res.error.message || 'Failed to fetch places from database.');
       }
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       console.error('Error fetching places:', err);
       toast.error('An unexpected error occurred while fetching places.');
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
-  };
+  }, [page, pageSize, debouncedSearch, selectedCategory, visibilityFilter, sortField, sortOrder]);
 
   const handleCurate = async (placeId: string, updates: { isFeatured?: number; isHidden?: number; boostFactor?: number }) => {
-    // Optimistic local update
-    setPlaces(prev => prev.map(p => {
-      if (p.id === placeId) {
-        return {
-          ...p,
-          isFeatured: updates.isFeatured !== undefined ? updates.isFeatured : p.isFeatured,
-          isHidden: updates.isHidden !== undefined ? updates.isHidden : p.isHidden,
-          boostFactor: updates.boostFactor !== undefined ? updates.boostFactor : p.boostFactor,
-        };
-      }
-      return p;
-    }));
-
-    // Find current record to merge
     const place = places.find(p => p.id === placeId);
     if (!place) return;
 
@@ -235,18 +234,25 @@ export default function AdminPlacesPage() {
     const finalHidden = updates.isHidden !== undefined ? updates.isHidden : place.isHidden;
     const finalBoost = updates.boostFactor !== undefined ? updates.boostFactor : place.boostFactor;
 
+    // Optimistic local update
+    setPlaces(prev => prev.map(p => (
+      p.id === placeId
+        ? { ...p, isFeatured: finalFeatured, isHidden: finalHidden, boostFactor: finalBoost }
+        : p
+    )));
+
     try {
       const res = await curatePlaceAction(placeId, finalFeatured, finalHidden, finalBoost);
       if (res.success) {
         toast.success('Curation parameters updated.');
       } else {
         toast.error(res.error?.message || 'Failed to update curation parameters.');
-        fetchPlaces(); // Revert state
+        void fetchPlaces(); // Revert state
       }
     } catch (err) {
       console.error('Curation action failed:', err);
       toast.error('An unexpected error occurred during curation.');
-      fetchPlaces(); // Revert state
+      void fetchPlaces(); // Revert state
     }
   };
 
@@ -259,15 +265,16 @@ export default function AdminPlacesPage() {
   }, [searchTerm]);
 
   useEffect(() => {
-    fetchPlaces(page);
-  }, [page, debouncedSearch, selectedCategory, visibilityFilter, sortField]);
+    void fetchPlaces(page);
+  }, [fetchPlaces, page]);
 
   const handleSort = (field: SortField) => {
+    setPage(1);
     if (sortField === field) {
       setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
     } else {
       setSortField(field);
-      setSortOrder('desc'); // default to descending for new fields
+      setSortOrder(field === 'name' ? 'asc' : 'desc');
     }
   };
 
@@ -276,24 +283,8 @@ export default function AdminPlacesPage() {
     'MUSEUM', 'ART_GALLERY', 'PARK', 'MALL', 'MOVIE', 'SPORTS', 'WORKSHOP', 'POTTERY', 'COMEDY', 'LIVE_MUSIC'
   ];
 
-  // Local directional toggle within current page for mandatoryCost & sortOrder
-  const filteredAndSortedPlaces = React.useMemo(() => {
-    const result = [...places];
-    result.sort((a, b) => {
-      let comparison = 0;
-      if (sortField === 'name') {
-        comparison = a.name.localeCompare(b.name);
-      } else if (sortField === 'rating') {
-        comparison = (a.rating || 0) - (b.rating || 0);
-      } else if (sortField === 'mandatoryCost') {
-        comparison = a.mandatoryCost - b.mandatoryCost;
-      } else if (sortField === 'overall') {
-        comparison = (a.overall || 0) - (b.overall || 0);
-      }
-      return sortOrder === 'asc' ? comparison : -comparison;
-    });
-    return result;
-  }, [places, sortField, sortOrder]);
+  // Server already filtered and sorted across all pages via SQL ORDER BY
+  const filteredAndSortedPlaces = places;
 
   return (
     <PageContainer
@@ -459,9 +450,9 @@ export default function AdminPlacesPage() {
                         {/* Name */}
                         <td className="py-3 px-4 font-semibold text-white group-hover:text-[#DC143C] transition-colors max-w-xs">
                           <div className="flex items-center gap-3">
-                            <img 
-                              src={place.imageUrl || getCategoryImageUrl(place.categories, place.name)} 
-                              alt={place.name} 
+                            <img
+                              src={place.imageUrl || getCategoryImageUrl(place.categories, place.name)}
+                              alt={place.name}
                               loading="lazy"
                               decoding="async"
                               width={32}
@@ -603,7 +594,8 @@ export default function AdminPlacesPage() {
                             </button>
                             <button
                               onClick={() => handleDelete(place.id)}
-                              className="p-1 hover:bg-stone-900/40 rounded-[6px] transition-colors text-rose-500 hover:text-rose-450"
+                              disabled={deletingId === place.id}
+                              className="p-1 hover:bg-stone-900/40 rounded-[6px] transition-colors text-rose-500 hover:text-rose-450 disabled:opacity-40"
                               title="Delete venue"
                             >
                               <Trash2 className="h-4 w-4" />

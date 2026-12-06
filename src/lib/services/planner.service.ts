@@ -2899,21 +2899,42 @@ async function resolveZoneFallbacks(zoneName: string, zoneLat: number, zoneLng: 
           isZoneCurated: true,
         }));
     }
+    const latSpan = 6.0 / 111.0;
+    const lngSpan = 6.0 / (111.0 * Math.cos((zoneLat * Math.PI) / 180));
     const allPlaces = await db
-      .select()
+      .select({
+        id: places.id,
+        name: places.name,
+        address: places.address,
+        lat: places.lat,
+        lng: places.lng,
+        rating: places.rating,
+        mandatoryCost: placeCosts.mandatoryCost,
+        optionalCostMin: placeCosts.optionalCostMin,
+        category: placeCategories.category,
+      })
       .from(places)
       .leftJoin(placeCosts, eq(places.id, placeCosts.placeId))
-      .limit(500);
+      .leftJoin(placeCategories, eq(places.id, placeCategories.placeId))
+      .where(
+        and(
+          eq(places.isHidden, 0),
+          eq(places.businessStatus, 'OPERATIONAL'),
+          between(places.lat, zoneLat - latSpan, zoneLat + latSpan),
+          between(places.lng, zoneLng - lngSpan, zoneLng + lngSpan)
+        )
+      )
+      .limit(150);
 
+    const seenIds = new Set<string>();
     const candidates: PlaceCandidate[] = [];
-    for (const row of allPlaces) {
-      const p = row.places;
-      const cost = row.place_costs;
-      if (!p.lat || !p.lng) continue;
+    for (const p of allPlaces) {
+      if (!p.lat || !p.lng || seenIds.has(p.id)) continue;
       const dist = getHaversineDistance({ lat: zoneLat, lng: zoneLng }, { lat: p.lat, lng: p.lng });
       if (dist > 6.0) continue;
       const resolvedZone = getVenueZone(p.lat, p.lng, p.name, p.address || '');
       if (resolvedZone !== zoneName) continue;
+      seenIds.add(p.id);
       candidates.push({
         id: p.id,
         name: p.name,
@@ -2921,10 +2942,10 @@ async function resolveZoneFallbacks(zoneName: string, zoneLat: number, zoneLng: 
         rating: p.rating ?? 4.0,
         lat: p.lat,
         lng: p.lng,
-        estimatedCostPerHead: cost?.estimatedCostPerHead ?? 300,
+        estimatedCostPerHead: (p.mandatoryCost ?? 200) + (p.optionalCostMin ?? 0),
         address: p.address || '',
         openNow: true,
-        isZoneCurated: true
+        isZoneCurated: true,
       });
     }
     return candidates.slice(0, 15);
@@ -4024,65 +4045,61 @@ async function executePlanningEngine(
     }
   }
 
-  // Hoist active experiences read ONCE per planning run rather than once per zone.
-  let sharedExperiences: any[] = [];
-  if (isHangoutApiConfigured()) {
-    try {
-      const res = await hangoutApi<any>('/internal/places/experiences');
-      sharedExperiences = res?.success && Array.isArray(res.data)
-        ? res.data.map((r: any) => ({
-            ...r,
-            ticketPrice: r.ticketPrice ?? r.ticket_price ?? 0,
-            sourceUrl: r.sourceUrl ?? r.source_url,
-            imageUrl: r.imageUrl ?? r.image_url,
-            popularityScore: r.popularityScore ?? r.popularity_score,
-            isActive: r.isActive ?? r.is_active,
-            startDate: r.startDate ?? r.start_date,
-            endDate: r.endDate ?? r.end_date,
-            firstSeen: r.firstSeen ?? r.first_seen,
-            updatedAt: r.updatedAt ?? r.updated_at,
-            featuredId: r.featuredId ?? null,
-          })).filter((r: any) => r.city === 'Mumbai' && (r.isActive === 1 || r.isActive === true))
-        : [];
-    } catch (err: any) {
-      console.warn('[PLANNER] worker experiences read failed:', err?.message ?? err);
-    }
-  } else {
-    sharedExperiences = await db
-      .select({
-        id: experiences.id,
-        title: experiences.title,
-        description: experiences.description,
-        category: experiences.category,
-        city: experiences.city,
-        latitude: experiences.latitude,
-        longitude: experiences.longitude,
-        startDate: experiences.startDate,
-        endDate: experiences.endDate,
-        ticketPrice: experiences.ticketPrice,
-        capacity: experiences.capacity,
-        source: experiences.source,
-        sourceUrl: experiences.sourceUrl,
-        imageUrl: experiences.imageUrl,
-        rating: experiences.rating,
-        popularityScore: experiences.popularityScore,
-        isRecurring: experiences.isRecurring,
-        isActive: experiences.isActive,
-        trendingScore: experiences.trendingScore,
-        firstSeen: experiences.firstSeen,
-        createdAt: experiences.createdAt,
-        updatedAt: experiences.updatedAt,
-        featuredId: featuredExperiences.id
-      })
-      .from(experiences)
-      .leftJoin(featuredExperiences, eq(featuredExperiences.experienceId, experiences.id))
-      .where(
-        and(
-          eq(experiences.city, 'Mumbai'),
-          eq(experiences.isActive, 1)
+  // Hoist active experiences read IN PARALLEL with per-zone venue queries to save a full RTT.
+  const experiencesPromise: Promise<any[]> = isHangoutApiConfigured()
+    ? hangoutApi<any>('/internal/places/experiences')
+        .then((res) =>
+          res?.success && Array.isArray(res.data)
+            ? res.data
+                .map((r: any) => ({
+                  ...r,
+                  ticketPrice: r.ticketPrice ?? r.ticket_price ?? 0,
+                  sourceUrl: r.sourceUrl ?? r.source_url,
+                  imageUrl: r.imageUrl ?? r.image_url,
+                  popularityScore: r.popularityScore ?? r.popularity_score,
+                  isActive: r.isActive ?? r.is_active,
+                  startDate: r.startDate ?? r.start_date,
+                  endDate: r.endDate ?? r.end_date,
+                  firstSeen: r.firstSeen ?? r.first_seen,
+                  updatedAt: r.updatedAt ?? r.updated_at,
+                  featuredId: r.featuredId ?? null,
+                }))
+                .filter((r: any) => r.city === 'Mumbai' && (r.isActive === 1 || r.isActive === true))
+            : []
         )
-      );
-  }
+        .catch((err: any) => {
+          console.warn('[PLANNER] worker experiences read failed:', err?.message ?? err);
+          return [];
+        })
+    : db
+        .select({
+          id: experiences.id,
+          title: experiences.title,
+          description: experiences.description,
+          category: experiences.category,
+          city: experiences.city,
+          latitude: experiences.latitude,
+          longitude: experiences.longitude,
+          startDate: experiences.startDate,
+          endDate: experiences.endDate,
+          ticketPrice: experiences.ticketPrice,
+          capacity: experiences.capacity,
+          source: experiences.source,
+          sourceUrl: experiences.sourceUrl,
+          imageUrl: experiences.imageUrl,
+          rating: experiences.rating,
+          popularityScore: experiences.popularityScore,
+          isRecurring: experiences.isRecurring,
+          isActive: experiences.isActive,
+          trendingScore: experiences.trendingScore,
+          firstSeen: experiences.firstSeen,
+          createdAt: experiences.createdAt,
+          updatedAt: experiences.updatedAt,
+          featuredId: featuredExperiences.id,
+        })
+        .from(experiences)
+        .leftJoin(featuredExperiences, eq(featuredExperiences.experienceId, experiences.id))
+        .where(and(eq(experiences.city, 'Mumbai'), eq(experiences.isActive, 1)));
 
   const zoneCandidatesPromises = candidateZones.map(async (zone) => {
     const memberAvailableBudgets = presentMembers.map(m => {
@@ -4311,7 +4328,7 @@ async function executePlanningEngine(
       }
     });
 
-    const dbExperiences = sharedExperiences;
+    const dbExperiences = await experiencesPromise;
 
     const requestedOutingDate = (groupData?.outingDate || getDefaultMumbaiOutingDate()).split('T')[0];
     dbExperiences.forEach((e: any) => {
@@ -5581,17 +5598,19 @@ export const plannerService = {
         });
         const generationTimeMs = Date.now() - startMs;
 
-        // 5. Store cache (best-effort). Use accumulated cost from the ledger
-        //    context so cache hits later credit the correct savings figure.
+        // 5. Store cache in background (best-effort, survives serverless exit).
         if (cacheKey && result.success && result.plans.length > 0) {
           const ctx = (await import('../observability/plannerContext')).currentPlannerContext();
-          void storeCache({
+          const payloadToCache = {
             key: cacheKey,
             groupId,
             payload: result.plans,
             planIds: result.plans.map(p => p.id),
             generationTimeMs,
             estimatedCostCents: ctx?.costCentsAccumulated ?? 0,
+          };
+          void import('../utils/background').then(({ runInBackground }) => {
+            runInBackground(() => storeCache(payloadToCache));
           });
         }
 
@@ -6071,7 +6090,10 @@ export const plannerService = {
       // 7. Gather preferences and vibes
       const favoriteCategories: string[] = [];
       try {
-        const userResults = await Promise.all(presentMembers.map(m => dbSelectUserActivities(m.userId)));
+        const userResults = await db
+          .select({ favoriteActivities: users.favoriteActivities })
+          .from(users)
+          .where(inArray(users.id, presentUserIds));
         for (const user of userResults) {
           if (user && user.favoriteActivities) {
             try {
@@ -6289,8 +6311,8 @@ export const plannerService = {
       validateStatusTransition('GENERATING', 'VOTING');
       
       await safeTransaction(async (tx: any) => {
-        // Delete old member travel metrics first
-        const persistedPlans = await tx.select().from(plans).where(eq(plans.groupId, groupId));
+        // Delete old member travel metrics first (project only id)
+        const persistedPlans = await tx.select({ id: plans.id }).from(plans).where(eq(plans.groupId, groupId));
         if (persistedPlans.length > 0) {
           const planIds = persistedPlans.map((p: any) => p.id);
           await tx
@@ -6305,14 +6327,14 @@ export const plannerService = {
         if (dbSlots.length > 0) {
           await tx.insert(planSlots).values(dbSlots);
 
-          // Increment timesGenerated locally once per unique place across the generated plans
+          // Increment timesGenerated locally in one batched multi-row upsert
           const uniqueSlotVenueIds = Array.from(new Set(
             dbSlots.map((slot) => slot.venueId).filter((id): id is string => !isSyntheticVenueId(id))
           ));
-          for (const venueId of uniqueSlotVenueIds) {
+          if (uniqueSlotVenueIds.length > 0) {
             await tx.run(sql`
               INSERT INTO ranking_metrics (place_id, times_generated, times_viewed, times_voted, times_won)
-              VALUES (${venueId}, 1, 0, 0, 0)
+              VALUES ${sql.join(uniqueSlotVenueIds.map((vid) => sql`(${vid}, 1, 0, 0, 0)`), sql`, `)}
               ON CONFLICT(place_id)
               DO UPDATE SET times_generated = times_generated + 1
             `);

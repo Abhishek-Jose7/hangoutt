@@ -1,23 +1,27 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import dynamic from 'next/dynamic';
 import PageContainer from '@/components/shared/PageContainer';
 import SearchBar from '@/components/shared/SearchBar';
-import CreateGroupDialog from '@/components/shared/CreateGroupDialog';
-import JoinGroupDialog from '@/components/shared/JoinGroupDialog';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Users, Plus, LogIn, ArrowRight, FolderArchive, Activity, Loader2 } from 'lucide-react';
+import { Users, Plus, LogIn, ArrowRight, FolderArchive, Activity } from 'lucide-react';
 import Link from 'next/link';
 import { getUserGroupsAction } from '@/actions/groups';
 import { toast } from 'sonner';
 import { GroupCardSkeleton } from '@/components/shared/BasicSkeleton';
 
+const CreateGroupDialog = dynamic(() => import('@/components/shared/CreateGroupDialog'), { ssr: false });
+const JoinGroupDialog = dynamic(() => import('@/components/shared/JoinGroupDialog'), { ssr: false });
+
 export default function GroupsPage() {
   const [groups, setGroups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'ARCHIVED'>('ALL');
+  const [visibleLimit, setVisibleLimit] = useState(24);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
 
@@ -44,24 +48,25 @@ export default function GroupsPage() {
     return () => window.clearTimeout(initialLoad);
   }, []);
 
-  // Filter & Search Logic
-  const filteredGroups = groups.filter((group) => {
-    if (group.status === 'DELETED') return false;
-    
-    const matchesSearch = group.name.toLowerCase().includes(search.toLowerCase()) || 
-      (group.description && group.description.toLowerCase().includes(search.toLowerCase()));
-    
-    if (filter === 'ALL') {
+  // Filter & Search Logic (deferred to keep typing responsive on large workspaces)
+  const filteredGroups = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return groups.filter((group) => {
+      if (group.status === 'DELETED') return false;
+
+      const matchesSearch = !q || group.name.toLowerCase().includes(q) ||
+        (group.description && group.description.toLowerCase().includes(q));
+
+      if (filter === 'ACTIVE') return matchesSearch && group.status !== 'ARCHIVED';
+      if (filter === 'ARCHIVED') return matchesSearch && group.status === 'ARCHIVED';
       return matchesSearch;
-    }
-    if (filter === 'ACTIVE') {
-      return matchesSearch && group.status !== 'ARCHIVED';
-    }
-    if (filter === 'ARCHIVED') {
-      return matchesSearch && group.status === 'ARCHIVED';
-    }
-    return matchesSearch;
-  });
+    });
+  }, [groups, deferredSearch, filter]);
+
+  const visibleGroups = useMemo(
+    () => filteredGroups.slice(0, visibleLimit),
+    [filteredGroups, visibleLimit]
+  );
 
   return (
     <PageContainer
@@ -138,8 +143,9 @@ export default function GroupsPage() {
             <GroupCardSkeleton />
           </div>
         ) : filteredGroups.length > 0 ? (
+          <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredGroups.map((group) => (
+            {visibleGroups.map((group) => (
               <Card key={group.id} className="relative overflow-hidden flex flex-col justify-between rounded-[4px] border border-[#353534] bg-[#0e0e0e]/70 hover:border-[#DC143C]/50 hover:bg-stone-950/85 transition-all duration-300 shadow-lg group">
                 <div className="absolute left-0 top-0 h-full w-1 bg-[#DC143C]/80 opacity-60 group-hover:opacity-100 transition-opacity" />
                 <CardHeader className="pb-3">
@@ -186,6 +192,19 @@ export default function GroupsPage() {
               </Card>
             ))}
           </div>
+          {filteredGroups.length > visibleLimit && (
+            <div className="flex justify-center pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setVisibleLimit((n) => n + 24)}
+                className="border-[#353534] bg-[#0e0e0e]/70 hover:bg-stone-900 text-neutral-300 text-[10px] font-mono uppercase tracking-widest"
+              >
+                Show More Groups ({filteredGroups.length - visibleLimit} remaining)
+              </Button>
+            </div>
+          )}
+          </>
         ) : (
           <div className="text-center py-20 bg-[#0e0e0e]/70 rounded-[4px] border border-[#353534] backdrop-blur-md">
             <Users className="h-8 w-8 text-stone-850 mx-auto mb-3" />
@@ -197,9 +216,9 @@ export default function GroupsPage() {
         )}
       </div>
 
-      {/* Interactive dialogues */}
-      <CreateGroupDialog isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />
-      <JoinGroupDialog isOpen={isJoinOpen} onClose={() => setIsJoinOpen(false)} />
+      {/* Lazy-mounted interactive dialogues */}
+      {isCreateOpen && <CreateGroupDialog isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} />}
+      {isJoinOpen && <JoinGroupDialog isOpen={isJoinOpen} onClose={() => setIsJoinOpen(false)} />}
     </PageContainer>
   );
 }

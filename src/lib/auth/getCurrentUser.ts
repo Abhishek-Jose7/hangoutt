@@ -1,6 +1,7 @@
-import { auth, clerkClient } from '@clerk/nextjs/server';
+import { auth } from '@clerk/nextjs/server';
 import { userRepository, type User } from '../repositories/user.repository';
 import { UnauthorizedError } from '../errors';
+import { fetchClerkUserWithTimeout } from '../cloudflare/hangoutApi';
 
 export async function getCurrentUser(): Promise<User> {
   const { userId } = await auth();
@@ -13,8 +14,7 @@ export async function getCurrentUser(): Promise<User> {
     try {
       // In local development, the Clerk webhook might not reach localhost.
       // So we dynamically fetch user details from Clerk and insert a shadow user record on the fly.
-      const client = await clerkClient();
-      const clerkUser = await client.users.getUser(userId);
+      const clerkUser = await fetchClerkUserWithTimeout(userId);
       
       const email = clerkUser.emailAddresses[0]?.emailAddress || 'no-email@clerk.com';
       const name = [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ') || 'User';

@@ -89,8 +89,10 @@ export function getDb(): DbClient {
   // Performance optimization for SQLite
   try {
     sqlite.pragma('foreign_keys = ON');
+    sqlite.pragma('busy_timeout = 5000');
     sqlite.pragma('journal_mode = WAL');
     sqlite.pragma('synchronous = NORMAL');
+    sqlite.pragma('cache_size = -16000');
   } catch {
     // WAL requires write access to the directory. If it fails (read-only
     // bundle path), fall back silently — DELETE journal still works.

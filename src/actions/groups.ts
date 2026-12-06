@@ -123,38 +123,46 @@ export async function archiveGroup(groupId: string): ActionResponse<{ success: b
   }
 }
 
-export async function getUserGroupsAction(): ActionResponse<any[]> {
+export async function getUserGroupsAction(limit = 50, offset = 0): ActionResponse<any[]> {
   try {
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    const safeOffset = Math.max(0, offset);
+
     if (isHangoutApiConfigured()) {
       const user = await getCurrentApiUser();
-      return hangoutApi<any>(`/groups?clerkId=${encodeURIComponent(user.clerkId)}`);
+      const qs = new URLSearchParams({
+        clerkId: user.clerkId,
+        limit: String(safeLimit),
+        offset: String(safeOffset),
+      });
+      return hangoutApi<any>(`/groups?${qs.toString()}`);
     }
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
     const user = await getCurrentUser();
     const { groupRepository } = await import('@/lib/repositories/group.repository');
-    const groupsList = await groupRepository.getUserGroups(user.id);
+    const groupsWithDetails = await groupRepository.getUserGroupsWithMemberCount(user.id);
 
-    const groupsWithDetails = await Promise.all(
-      groupsList.map(async (g) => {
-        const details = await groupRepository.getGroupWithMemberCount(g.id);
-        return details || { ...g, memberCount: 1 };
-      })
-    );
-
-    return apiResponse.success(groupsWithDetails);
+    return apiResponse.success(groupsWithDetails.slice(safeOffset, safeOffset + safeLimit));
   } catch (err) {
     return apiResponse.error(err);
   }
 }
 
-export async function getUserHistoryAction(): ActionResponse<any[]> {
+export async function getUserHistoryAction(limit = 50, offset = 0): ActionResponse<any[]> {
   try {
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    const safeOffset = Math.max(0, offset);
+
     if (isHangoutApiConfigured()) {
       const user = await getCurrentApiUser();
-      const response = await hangoutApi<any>(`/users/history?clerkId=${encodeURIComponent(user.clerkId)}`);
+      const qs = new URLSearchParams({
+        clerkId: user.clerkId,
+        limit: String(safeLimit),
+        offset: String(safeOffset),
+      });
+      const response = await hangoutApi<any>(`/users/history?${qs.toString()}`);
       if (!response.success) {
-        // Worker may not expose this endpoint yet; return empty rather than throw
         console.warn('[getUserHistoryAction] D1 history endpoint unavailable:', response.error?.message);
         return apiResponse.success([]);
       }
@@ -165,7 +173,7 @@ export async function getUserHistoryAction(): ActionResponse<any[]> {
     const user = await getCurrentUser();
     const { historyRepository } = await import('@/lib/repositories/history.repository');
     const historyList = await historyRepository.getHistoryForUser(user.id);
-    return apiResponse.success(historyList);
+    return apiResponse.success(historyList.slice(safeOffset, safeOffset + safeLimit));
   } catch (err) {
     return apiResponse.error(err);
   }
@@ -180,19 +188,32 @@ export async function getGroupDetailsAction(groupId: string): ActionResponse<any
 
     const { getCurrentUser } = await import('@/lib/auth/getCurrentUser');
     const user = await getCurrentUser();
-    const { groupService } = await import('@/lib/services/group.service');
-    const { memberRepository } = await import('@/lib/repositories/member.repository');
-    const { budgetRepository } = await import('@/lib/repositories/budget.repository');
-    const { locationRepository } = await import('@/lib/repositories/location.repository');
+    const [
+      { groupService },
+      { groupRepository },
+      { memberRepository },
+      { budgetRepository },
+      { locationRepository },
+    ] = await Promise.all([
+      import('@/lib/services/group.service'),
+      import('@/lib/repositories/group.repository'),
+      import('@/lib/repositories/member.repository'),
+      import('@/lib/repositories/budget.repository'),
+      import('@/lib/repositories/location.repository'),
+    ]);
 
-    const group = await groupService.getGroupDetails(user.id, groupId);
-    const members = await memberRepository.getMembersWithUserDetails(groupId);
+    const [group, members, budgets, locations] = await Promise.all([
+      groupService.getGroupDetails(user.id, groupId),
+      memberRepository.getMembersWithUserDetails(groupId),
+      budgetRepository.getGroupBudgets(groupId),
+      locationRepository.getGroupLocations(groupId),
+    ]);
 
     const presentMembers = members.filter((m) => m.isPresent === 1);
-    const presentUserIds = presentMembers.map(m => m.userId);
+    const presentUserIdSet = new Set(presentMembers.map((m) => m.userId));
+    const memberById = new Map(members.map((m) => [m.userId, m]));
 
-    const budgets = await budgetRepository.getGroupBudgets(groupId);
-    const presentBudgetsList = budgets.filter(b => presentUserIds.includes(b.userId));
+    const presentBudgetsList = budgets.filter((b) => presentUserIdSet.has(b.userId));
 
     const cleanMembers = members.map((m) => {
       const budgetRec = presentBudgetsList.find((b) => b.userId === m.userId);
@@ -215,15 +236,32 @@ export async function getGroupDetailsAction(groupId: string): ActionResponse<any
     const userBudgetRecord = budgets.find((b) => b.userId === user.id);
     const currentUserBudget = userBudgetRecord?.maxBudget || null;
     const currentUserTravelIncluded = userBudgetRecord ? userBudgetRecord.travelIncluded === 1 : true;
-    const locations = await locationRepository.getGroupLocations(groupId);
-    const presentLocations = locations.filter(l => presentUserIds.includes(l.userId));
+    const presentLocations = locations.filter((l) => presentUserIdSet.has(l.userId));
     const currentUserLocation = locations.find((l) => l.userId === user.id) || null;
-    const callerMember = members.find((m) => m.userId === user.id);
+    const callerMember = memberById.get(user.id);
     const callerRole = callerMember ? callerMember.role : 'MEMBER';
-    const isReady = await groupService.checkGroupReadiness(groupId);
+
+    // Compute readiness from the already-fetched rows (no duplicate DB round-trips)
+    let isReady: boolean;
+    if (!['COLLECTING_DETAILS', 'READY_TO_GENERATE'].includes(group.status)) {
+      isReady = ['READY_TO_GENERATE', 'GENERATING', 'VOTING', 'COMPLETED', 'ARCHIVED'].includes(group.status);
+    } else if (presentMembers.length === 0) {
+      isReady = false;
+    } else {
+      const locationUserSet = new Set(presentLocations.map((l) => l.userId));
+      const budgetUserSet = new Set(presentBudgetsList.map((b) => b.userId));
+      const submittedCount = presentMembers.filter((m) => budgetUserSet.has(m.userId) && locationUserSet.has(m.userId)).length;
+      isReady = submittedCount >= presentMembers.length;
+      if (isReady && group.status === 'COLLECTING_DETAILS') {
+        await groupRepository.update(groupId, { status: 'READY_TO_GENERATE' });
+      } else if (!isReady && group.status === 'READY_TO_GENERATE') {
+        await groupRepository.update(groupId, { status: 'COLLECTING_DETAILS' });
+      }
+    }
+
     const isAdmin = callerRole === 'ADMIN';
     const cleanLocations = presentLocations.map((l) => {
-      const member = members.find((m) => m.userId === l.userId);
+      const member = memberById.get(l.userId);
       return {
         name: member ? member.name : 'Participant',
         locationName: l.locationName || `${l.lat.toFixed(2)}, ${l.lng.toFixed(2)}`,
