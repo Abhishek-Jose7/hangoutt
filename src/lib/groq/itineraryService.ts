@@ -1,41 +1,72 @@
 import 'server-only';
-import { groqClient } from './client';
+import { groqRouter } from './client';
 import { ITINERARY_SYSTEM_PROMPT, buildItineraryPrompt } from './prompts';
 import { itineraryResponseSchema, ItineraryResponse } from '../validators/itinerary.schema';
 import { ItineraryPromptContext } from '../types/planner.types';
 import { recordCost } from '../services/costLedger';
 import {
-  GroqTimeoutError,
   GroqParseError,
   GroqInvalidSchemaError,
-  GroqRateLimitedError,
-  GroqUnavailableError,
 } from '../errors';
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+function hydrateFromDrafts(parsed: any, drafts: any[]): any {
+  const rawList: any[] | null = Array.isArray(parsed?.itineraries)
+    ? parsed.itineraries
+    : Array.isArray(parsed?.draftItineraries)
+      ? parsed.draftItineraries
+      : null;
 
-function isRetryable(err: unknown): boolean {
-  if (
-    err instanceof GroqParseError ||
-    err instanceof GroqRateLimitedError ||
-    err instanceof GroqTimeoutError ||
-    err instanceof GroqUnavailableError ||
-    err instanceof SyntaxError
-  ) {
-    return true;
-  }
-  if (err instanceof Error && (err.message.includes('429') || err.message.toLowerCase().includes('timeout'))) {
-    return true;
-  }
-  return false;
+  if (!rawList) return parsed;
+
+  const itineraries = rawList.map((item: any, idx: number) => {
+    const draft = drafts.find((d) => d.id === item?.id || d.planIndex === item?.id) || drafts[idx];
+    if (!draft) return item;
+
+    const rawSlots = Array.isArray(item?.slots) ? item.slots : [];
+    const hydratedSlots = rawSlots.map((s: any, sIdx: number) => {
+      const ds = (draft.slots ?? []).find((dSlot: any) => dSlot.order === s?.order) || draft.slots?.[sIdx];
+      if (!ds) return s;
+      return {
+        ...ds,
+        ...s,
+        order: s?.order ?? ds.order,
+        venueId: s?.venueId ?? ds.venueId ?? null,
+        experienceId: s?.experienceId ?? ds.experienceId ?? null,
+        name: s?.name || ds.name,
+        category: ds.category ?? s?.category,
+        arrivalTime: ds.arrivalTime ?? s?.arrivalTime,
+        mealType: ds.mealType ?? s?.mealType ?? null,
+        durationMinutes: ds.durationMinutes ?? s?.durationMinutes,
+        travelToNextMinutes: ds.travelToNextMinutes ?? s?.travelToNextMinutes ?? null,
+        estimatedCostPerHead: ds.estimatedCostPerHead ?? s?.estimatedCostPerHead ?? 0,
+        note: typeof s?.note === 'string' && s.note.trim().length >= 10 ? s.note : ds.note,
+      };
+    });
+
+    return {
+      ...item,
+      id: item?.id || draft.id,
+      name: item?.name || draft.name,
+      tagline: typeof item?.tagline === 'string' && item.tagline.trim().length >= 5 ? item.tagline : draft.tagline,
+      budgetTier: draft.budgetTier ?? item?.budgetTier,
+      totalEstimatedCostPerHead: draft.totalEstimatedCostPerHead ?? item?.totalEstimatedCostPerHead ?? 0,
+      totalDurationMinutes: draft.totalDurationMinutes ?? item?.totalDurationMinutes ?? 120,
+      whyRecommended: Array.isArray(item?.whyRecommended) && item.whyRecommended.length > 0
+        ? item.whyRecommended
+        : draft.whyRecommended,
+      slots: hydratedSlots,
+    };
+  });
+
+  return { itineraries };
 }
 
 export async function generateItineraries(
   draftItineraries: any[],
   context: ItineraryPromptContext
 ): Promise<ItineraryResponse> {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey || apiKey === 'placeholder_key' || apiKey.startsWith('gsk_placeholder')) {
+  const candidates = groqRouter.getCandidateSlots();
+  if (candidates.length === 0) {
     console.log('GROQ_API_KEY is not configured, returning draft itineraries directly.');
     return { itineraries: draftItineraries };
   }
@@ -55,21 +86,37 @@ export async function generateItineraries(
   };
 
   const userPrompt = buildItineraryPrompt(draftItineraries, groupContext);
+  const envMaxTokens = parseInt(process.env.GROQ_MAX_TOKENS || '4096', 10);
+  const temperature = parseFloat(process.env.GROQ_TEMPERATURE || '0.2');
+  const startedAt = Date.now();
+  let attempts = 0;
 
-  const callGroq = async (): Promise<ItineraryResponse> => {
+  for (const slot of candidates) {
+    if (!groqRouter.isSlotAvailable(slot)) continue;
+    // Keep total LLM failover bounded so interactive requests never hit serverless timeouts.
+    if (attempts >= 6 || (attempts > 0 && Date.now() - startedAt > 11_000)) {
+      break;
+    }
+    attempts++;
+
+    const maxTokens = slot.model.includes('gpt-oss') ? Math.max(4096, envMaxTokens) : envMaxTokens;
+
     try {
-      const completion = await groqClient.chat.completions.create({
-        model: process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile',
-        max_tokens: parseInt(process.env.GROQ_MAX_TOKENS || '2048'),
-        temperature: parseFloat(process.env.GROQ_TEMPERATURE || '0.2'), // lower temperature for strict format adherence
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: ITINERARY_SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-      });
+      const { data: completion, response } = await groqRouter.createChatCompletion(
+        slot,
+        {
+          messages: [
+            { role: 'system', content: ITINERARY_SYSTEM_PROMPT },
+            { role: 'user', content: userPrompt },
+          ],
+          maxTokens,
+          temperature,
+        },
+        5500
+      );
 
-      // Cost accounting — Groq bills by total tokens.
+      groqRouter.recordSuccess(slot, response.headers);
+
       const usage: any = (completion as any).usage;
       const totalTokens = Number(
         usage?.total_tokens ?? ((Number(usage?.prompt_tokens ?? 0) + Number(usage?.completion_tokens ?? 0)) || 0)
@@ -79,7 +126,8 @@ export async function generateItineraries(
         provider: 'GROQ',
         units: totalTokens || 1,
         metadata: {
-          model: process.env.GROQ_MODEL ?? 'llama-3.3-70b-versatile',
+          model: slot.model,
+          keyIndex: slot.keyIndex,
           promptTokens: usage?.prompt_tokens,
           completionTokens: usage?.completion_tokens,
         },
@@ -93,50 +141,31 @@ export async function generateItineraries(
       let parsed: any;
       try {
         parsed = JSON.parse(raw);
-      } catch (_e) {
+      } catch {
         throw new GroqParseError('Failed to parse Groq response as valid JSON.');
       }
 
-      const validated = itineraryResponseSchema.safeParse(parsed);
+      const hydrated = hydrateFromDrafts(parsed, draftItineraries);
+      const validated = itineraryResponseSchema.safeParse(hydrated);
       if (!validated.success) {
-        console.error('Groq JSON validation failure:', JSON.stringify(validated.error.issues, null, 2));
-        console.error('Raw Groq content:', raw);
+        console.warn(`[GROQ:${slot.slotId}] JSON schema failure:`, JSON.stringify(validated.error.issues.slice(0, 3)));
         throw new GroqInvalidSchemaError('Generated output failed layout validation.');
       }
 
       return validated.data;
     } catch (err: any) {
-      if (err instanceof GroqParseError || err instanceof GroqInvalidSchemaError) {
-        throw err;
-      }
-      
       const status = err?.status;
-      if (status === 429) {
-        throw new GroqRateLimitedError();
-      } else if (status >= 500) {
-        throw new GroqUnavailableError();
-      } else if (err?.message?.includes('timeout')) {
-        throw new GroqTimeoutError();
-      }
-
-      throw new GroqUnavailableError(err?.message || 'Error occurred calling Groq.');
+      const errCode = err?.error?.error?.code || err?.error?.code || err?.code;
+      groqRouter.recordFailure(slot, {
+        status,
+        code: typeof errCode === 'string' ? errCode : undefined,
+        message: err?.message,
+        headers: err?.headers ?? null,
+      });
+      console.warn(`[GROQ:${slot.slotId}] failed (${status ?? errCode ?? 'error'}), trying next key/model:`, err?.message ?? err);
     }
-  };
-
-  try {
-    return await callGroq();
-  } catch (err) {
-    if (isRetryable(err)) {
-      console.log('Retryable error encountered, retrying in 2 seconds...');
-      await sleep(2000);
-      try {
-        return await callGroq();
-      } catch (retryErr) {
-        console.warn('Groq retry failed, falling back to draft itineraries:', retryErr);
-        return { itineraries: draftItineraries };
-      }
-    }
-    console.warn('Non-retryable Groq error, falling back to draft itineraries:', err);
-    return { itineraries: draftItineraries };
   }
+
+  console.warn('All Groq key/model candidates failed or hit cooldown, returning draft itineraries directly.');
+  return { itineraries: draftItineraries };
 }

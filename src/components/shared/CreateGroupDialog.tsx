@@ -30,11 +30,13 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
   const [outingDate, setOutingDate] = useState('');
   const [outingTime, setOutingTime] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [errorFields, setErrorFields] = useState<Record<string, string[]>>({});
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setFormError(null);
     setErrorFields({});
 
     try {
@@ -49,8 +51,11 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
       if (!res.success) {
         if (res.error.code === 'VALIDATION_ERROR' && res.error.fields) {
           setErrorFields(res.error.fields.fieldErrors || {});
+          setFormError(res.error.message || 'Please check the fields below.');
         } else {
-          toast.error(res.error.message || 'Failed to create group');
+          const msg = res.error.message || 'Failed to create group';
+          setFormError(msg);
+          toast.error(msg);
         }
         setIsLoading(false);
         return;
@@ -60,9 +65,11 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
       onClose();
       // Redirect to newly created group details page
       router.push(`/groups/${res.data.id}`);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      toast.error('An unexpected error occurred.');
+      const msg = err?.message || 'An unexpected error occurred creating the group.';
+      setFormError(msg);
+      toast.error(msg);
       setIsLoading(false);
     }
   };
@@ -160,6 +167,12 @@ export default function CreateGroupDialog({ isOpen, onClose }: CreateGroupDialog
               <p className="text-xs text-red-500 font-medium">{errorFields.description[0]}</p>
             )}
           </div>
+
+          {formError && (
+            <div className="rounded-[4px] border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-400">
+              {formError}
+            </div>
+          )}
 
           <DialogFooter className="pt-4">
             <Button

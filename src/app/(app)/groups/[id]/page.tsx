@@ -170,6 +170,7 @@ export default function GroupDetailsPage() {
   const [isSubmittingLocation, setIsSubmittingLocation] = useState(false);
   const [isSubmittingVibes, setIsSubmittingVibes] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const [isSubmittingCollection, setIsSubmittingCollection] = useState(false);
   const [isUpdatingPresence, setIsUpdatingPresence] = useState<string | null>(null);
 
@@ -534,21 +535,34 @@ export default function GroupDetailsPage() {
   const handlePlanGeneration = async (options: string[] = []) => {
     console.log('handlePlanGeneration triggered for groupId:', groupId, 'options:', options);
     setIsGenerating(true);
+    setGenError(null);
     try {
       const res = await generatePlan(groupId, options);
       console.log('generatePlan response:', res);
 
-      if (!res.success) {
-        toast.error(res.error.message || 'Failed to generate itineraries');
+      if (!res || !res.success) {
+        const msg = res?.error?.message || 'Failed to generate itineraries. Please try again.';
+        setGenError(msg);
+        toast.error(msg);
+        setIsGenerating(false);
+        return;
+      }
+
+      if (!Array.isArray(res.data) || res.data.length === 0) {
+        const msg = 'No itineraries were returned for this group. Try adjusting your budget or location and regenerate.';
+        setGenError(msg);
+        toast.error(msg);
         setIsGenerating(false);
         return;
       }
 
       toast.success('Itineraries generated successfully! Opening Planner.');
       router.push(`/planner/${groupId}`);
-    } catch (err) {
+    } catch (err: any) {
       console.error('handlePlanGeneration error:', err);
-      toast.error('An error occurred generating plans.');
+      const msg = err?.message || 'An error occurred generating plans. Please try again.';
+      setGenError(msg);
+      toast.error(msg);
       setIsGenerating(false);
     }
   };
@@ -1668,6 +1682,11 @@ export default function GroupDetailsPage() {
                         </>
                       )}
                     </Button>
+                    {genError && (
+                      <div className="mt-3 rounded-[4px] border border-red-900/60 bg-red-950/40 px-3 py-2 text-[11px] font-sans text-red-400">
+                        {genError}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

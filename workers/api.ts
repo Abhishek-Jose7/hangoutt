@@ -3458,8 +3458,11 @@ async function recomputePopularity(db: D1Database): Promise<void> {
     ).run();
 
     // Recompute overall as average of popularity + conversation + experience_score
+    // Scoped strictly to rows whose popularity actually refreshed so we don't burn D1 daily row writes.
     await db.prepare(
-      `UPDATE place_scores SET overall = (popularity + conversation + experience_score) / 3.0`
+      `UPDATE place_scores
+       SET overall = (popularity + conversation + experience_score) / 3.0
+       WHERE place_id IN (SELECT place_id FROM ranking_metrics WHERE times_generated > 0)`
     ).run();
 
     console.log('[WORKER] Popularity recomputed from ranking_metrics');
@@ -3717,8 +3720,7 @@ async function handleCacheLookup(request: Request, env: Env) {
   if (!row) {
     return json({ success: true, data: { hit: false } }, { headers: corsHeaders(env) });
   }
-  // Bump hit counter — fire-and-forget.
-  await env.DB.prepare(`UPDATE itinerary_cache SET hits = hits + 1 WHERE key = ?`).bind(key).run().catch(() => {});
+  // Read-only cache lookup so cached hits consume zero D1 row writes.
   return json(
     {
       success: true,

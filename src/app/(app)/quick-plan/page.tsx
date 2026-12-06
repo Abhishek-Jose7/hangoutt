@@ -85,6 +85,7 @@ export default function QuickPlanPage() {
   const [outingDate, setOutingDate] = useState('');
   const [outingTime, setOutingTime] = useState('');
   const [loading, setLoading] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [plans, setPlans] = useState<any[]>([]);
   const [areaName, setAreaName] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -105,22 +106,31 @@ export default function QuickPlanPage() {
 
   async function generate(isReRoll = false) {
     if (!location.trim()) {
-      toast.error('Add a neighbourhood, landmark, or place in Mumbai, Navi Mumbai, or Thane.');
+      const msg = 'Add a neighbourhood, landmark, or place in Mumbai, Navi Mumbai, or Thane.';
+      setPlanError(msg);
+      toast.error(msg);
       return;
     }
     setLoading(true);
+    setPlanError(null);
     const runSeed = isReRoll ? (lastSeedRef.current = (lastSeedRef.current * 16807) % 2147483647) : lastSeedRef.current;
     try {
       const result = await generateQuickPlanAction(buildInput(runSeed));
-      if (!result.success) {
-        toast.error(result.error?.message || 'Could not build plans.');
+      if (!result || !result.success) {
+        const msg = result?.error?.message || 'Could not build plans.';
+        setPlanError(msg);
+        toast.error(msg);
         return;
       }
       setPlans(result.data.plans || []);
       setAreaName(result.data.planningArea?.name || location);
       setSavedIds(new Set());
       if (result.data.requiredVenueMatched === false) toast.info('Could not match that place exactly. Plans still use its neighbourhood.');
-      if (!(result.data.plans || []).length) toast.error('No good-fit plans found. Try a wider area or more budget.');
+      if (!(result.data.plans || []).length) {
+        const msg = 'No good-fit plans found. Try a wider area or more budget.';
+        setPlanError(msg);
+        toast.error(msg);
+      }
 
       // Auto collapse form on mobile after generating results to save scroll space
       if ((result.data.plans || []).length > 0) {
@@ -129,8 +139,10 @@ export default function QuickPlanPage() {
           resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 100);
       }
-    } catch {
-      toast.error('Could not build plans. Try again.');
+    } catch (err: any) {
+      const msg = err?.message || 'Could not build plans. Try again.';
+      setPlanError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -340,6 +352,12 @@ export default function QuickPlanPage() {
                 {loading ? 'Finding a good route…' : plans.length ? 'Re-generate plans' : 'Build my outing'}
                 <ChevronRight size={15} />
               </button>
+
+              {planError && (
+                <div className="rounded-xl border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-400">
+                  {planError}
+                </div>
+              )}
             </div>
           </div>
         </section>

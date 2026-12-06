@@ -34,42 +34,31 @@ interface OperationLimits {
 const LIMITS: Record<RateLimitOperation, OperationLimits> = {
   PLAN_GENERATE: {
     perUser: [
-      { sizeSec: 60,      max: 3   },
-      { sizeSec: 3600,    max: 15  },
-      { sizeSec: 86400,   max: 60  },
+      { sizeSec: 60,      max: 5   },
+      { sizeSec: 3600,    max: 25  },
     ],
-    perGroup: [
-      { sizeSec: 60,      max: 4   },
-      { sizeSec: 3600,    max: 30  },
-      { sizeSec: 86400,   max: 120 },
-    ],
+    perGroup: [],
     perIp: [
-      { sizeSec: 60,      max: 8   },
-      { sizeSec: 3600,    max: 60  },
-      { sizeSec: 86400,   max: 300 },
+      { sizeSec: 60,      max: 12  },
     ],
   },
   PLAN_REGENERATE: {
     perUser: [
-      { sizeSec: 60,      max: 2   },
-      { sizeSec: 3600,    max: 10  },
+      { sizeSec: 60,      max: 3   },
+      { sizeSec: 3600,    max: 15  },
     ],
-    perGroup: [
-      { sizeSec: 3600,    max: 20  },
-    ],
-    perIp: [
-      { sizeSec: 3600,    max: 50  },
-    ],
+    perGroup: [],
+    perIp: [],
   },
   VENUE_DISCOVERY: {
     perUser: [{ sizeSec: 3600, max: 50 }],
-    perGroup: [{ sizeSec: 3600, max: 100 }],
-    perIp: [{ sizeSec: 3600, max: 200 }],
+    perGroup: [],
+    perIp: [],
   },
   AI_CALL: {
     perUser: [{ sizeSec: 3600, max: 100 }],
-    perGroup: [{ sizeSec: 3600, max: 200 }],
-    perIp: [{ sizeSec: 3600, max: 400 }],
+    perGroup: [],
+    perIp: [],
   },
 };
 

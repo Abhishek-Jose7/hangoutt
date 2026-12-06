@@ -2,7 +2,10 @@ import type { Metadata } from 'next';
 import { Cinzel, Playfair_Display, Space_Grotesk, Instrument_Serif, JetBrains_Mono } from 'next/font/google';
 import { ClerkProvider } from '@clerk/nextjs';
 import { Analytics } from '@vercel/analytics/next';
+import { Toaster } from '@/components/ui/sonner';
 import './globals.css';
+
+export const maxDuration = 60;
 
 const cinzel = Cinzel({
   variable: '--font-cinzel',
@@ -53,13 +56,12 @@ export default function RootLayout({
         className={`${cinzel.variable} ${playfair.variable} ${spaceGrotesk.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
       >
         <head>
-          <link rel="preconnect" href="https://a.basemaps.cartocdn.com" crossOrigin="anonymous" />
-          <link rel="preconnect" href="https://b.basemaps.cartocdn.com" crossOrigin="anonymous" />
-          <link rel="dns-prefetch" href="https://c.basemaps.cartocdn.com" />
-          <link rel="dns-prefetch" href="https://d.basemaps.cartocdn.com" />
+          <link rel="preconnect" href="https://server.arcgisonline.com" crossOrigin="anonymous" />
+          <link rel="preconnect" href="https://services.arcgisonline.com" crossOrigin="anonymous" />
         </head>
         <body className="min-h-full flex flex-col bg-background text-foreground font-sans overflow-x-clip">
           {children}
+          <Toaster theme="dark" richColors position="bottom-right" />
           <Analytics />
         </body>
       </html>

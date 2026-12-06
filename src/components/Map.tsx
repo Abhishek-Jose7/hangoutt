@@ -74,27 +74,36 @@ export default function Map({
     onMarkerClickRef.current = onMarkerClick;
   }, [onMarkerClick]);
 
-  // Initialize the Map once using an inline CARTO Dark Matter raster style so
-  // tiles start downloading on the first network hop (zero style/glyph waterfall).
+  // Initialize the Map once using an inline Esri Dark Gray Canvas raster style so
+  // tiles start downloading on the first network hop (zero style/glyph waterfall,
+  // no API key required, and zero domain-referer watermarks).
   useEffect(() => {
     const container = mapContainer.current;
     if (!container) return;
 
-    const retina = typeof window !== 'undefined' && window.devicePixelRatio > 1.5 ? '@2x' : '';
     const inlineDarkStyle: maplibregl.StyleSpecification = {
       version: 8,
       sources: {
         'dark-basemap': {
           type: 'raster',
+          // ArcGIS MapServer raster tiles use {z}/{y}/{x} order and peak at zoom 16 in MMR;
+          // capping source maxzoom at 16 lets MapLibre overzoom cleanly up to maxZoom 18.
           tiles: [
-            `https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
-            `https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
-            `https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
-            `https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${retina}.png`,
+            'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+            'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
           ],
           tileSize: 256,
-          maxzoom: 19,
-          attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+          maxzoom: 16,
+          attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, OSM',
+        },
+        'dark-reference': {
+          type: 'raster',
+          tiles: [
+            'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+          ],
+          tileSize: 256,
+          maxzoom: 16,
         },
       },
       layers: [
@@ -109,8 +118,17 @@ export default function Map({
           source: 'dark-basemap',
           paint: {
             'raster-fade-duration': 0,
-            'raster-contrast': 0.12,
-            'raster-brightness-max': 0.92,
+            'raster-contrast': 0.16,
+            'raster-brightness-max': 0.86,
+          },
+        },
+        {
+          id: 'dark-reference-layer',
+          type: 'raster',
+          source: 'dark-reference',
+          paint: {
+            'raster-fade-duration': 0,
+            'raster-opacity': 0.9,
           },
         },
       ],

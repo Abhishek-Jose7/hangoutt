@@ -5954,6 +5954,7 @@ export const plannerService = {
       });
 
       let persistedResponsePlans: PlanWithSlots[] | null = null;
+      let saveFailureReason: string | null = null;
       try {
         const saveRes = await hangoutApi<any>(`/groups/${groupId}/plans`, {
           method: 'POST',
@@ -5968,27 +5969,19 @@ export const plannerService = {
         if (saveRes.success && Array.isArray(saveRes.data)) {
           persistedResponsePlans = saveRes.data;
         } else if (!saveRes.success) {
-          console.error('[PLANNER] D1 save failed:', saveRes.error?.message || 'Unknown error');
+          saveFailureReason = saveRes.error?.message || 'Failed to persist generated itineraries to database.';
+          console.error('[PLANNER] D1 save failed:', saveFailureReason);
         }
-      } catch (saveErr) {
-        console.error('[PLANNER] D1 save threw an error, returning plans anyway:', saveErr);
+      } catch (saveErr: any) {
+        saveFailureReason = saveErr?.message || 'Failed to reach database while saving generated itineraries.';
+        console.error('[PLANNER] D1 save threw an error:', saveErr);
       }
 
       if (persistedResponsePlans) {
         return { success: true, plans: persistedResponsePlans };
       }
 
-      // Return in-memory plans as a fallback
-      const inMemoryPlans = dbPlans.map((plan: any, idx: number) => {
-        const planSlotsList = dbSlots.filter((s: any) => s.planId === plan.id);
-        const planMemberTravels = dbMemberTravels.filter((mt: any) => mt.planId === plan.id);
-        return {
-          ...plan,
-          slots: planSlotsList,
-          memberTravelMetrics: planMemberTravels,
-        };
-      });
-      return { success: true, plans: inMemoryPlans };
+      throw new Error(saveFailureReason || 'Itineraries were generated but could not be saved. Please try again.');
     }
 
     // 1. Verify group exists

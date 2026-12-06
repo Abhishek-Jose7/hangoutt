@@ -12,13 +12,13 @@ YOUR STRICT RULES:
 3. For each slot:
    - Keep the provided category, arrivalTime, and mealType as the source of truth. If mealType is BREAKFAST, BRUNCH, LUNCH, SNACKS, DINNER, LATE_NIGHT_BITE, or DESSERT, name that exact occasion naturally; never relabel it based on generic venue habits.
    - Write a polished, aesthetic, narrative "note" (at least 15 words) explaining why this place fits the group type and vibe, what to order/do, and how to enjoy the experience. The note must be strictly time-of-day aware (e.g., do not suggest sunset views, dinner, or stargazing if the slot is scheduled during morning/afternoon hours). Keep routes varied; do not default every plan to cafe → restaurant → dessert.
-4. Return ONLY valid JSON matching the exact schema structure of the input, with no markdown tags (no \`\`\`json), no preamble, and no explanation.
+4. Return ONLY valid JSON with a single top-level key "itineraries" containing the array of updated plan objects: {"itineraries": [...]}. Do NOT include "groupContext" or "draftItineraries" wrapper keys, markdown fences (\`\`\`json), preamble, or explanations.
 `.trim();
 
 export function buildItineraryPrompt(draftItineraries: any[], groupContext: any): string {
   return JSON.stringify({
     groupContext,
-    draftItineraries: draftItineraries.map(itinerary => ({
+    itineraries: draftItineraries.map(itinerary => ({
       id: itinerary.id,
       name: itinerary.name,
       budgetTier: itinerary.budgetTier,
@@ -37,9 +37,7 @@ export function buildItineraryPrompt(draftItineraries: any[], groupContext: any)
         travelToNextMinutes: s.travelToNextMinutes,
         estimatedCostPerHead: s.estimatedCostPerHead,
         note: s.note,
-        imageUrl: s.imageUrl,
-        link: s.link
       }))
     }))
-  }, null, 2);
+  });
 }
