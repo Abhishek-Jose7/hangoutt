@@ -21,12 +21,10 @@ interface FinalizedItineraryMapPanelProps {
 }
 
 export function buildPlaceGoogleUrl(slot: any, zone?: string): string {
-  const name = slot?.venueName || slot?.name || '';
-  const placeArea = slot?.address || zone || 'Mumbai';
-  if (slot?.link && /^https?:\/\//i.test(slot.link)) {
-    return slot.link;
-  }
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name}, ${placeArea}, Mumbai`)}`;
+  const name = String(slot?.venueName || slot?.name || '').trim();
+  const placeArea = String(slot?.address || zone || 'Mumbai').trim();
+  const q = [name, placeArea, 'Mumbai'].filter(Boolean).join(', ');
+  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
 }
 
 export default function FinalizedItineraryMapPanel({

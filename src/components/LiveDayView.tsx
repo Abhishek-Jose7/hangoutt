@@ -58,9 +58,8 @@ function parseSlotTime(dateYmd: string, timeStr: string, dayOffset = 0): number 
 }
 
 function directionsUrl(slot: DaySlot, zone?: string) {
-  if (slot.link) return slot.link;
-  const q = encodeURIComponent(`${slot.venueName || slot.name} ${zone || slot.meetupZone || 'Mumbai'}`);
-  return `https://www.google.com/maps/search/?api=1&query=${q}`;
+  const q = encodeURIComponent(`${slot.venueName || slot.name}, ${zone || slot.meetupZone || 'Mumbai'}`);
+  return `https://www.google.com/search?q=${q}`;
 }
 
 export default function LiveDayView({ planName, meetupZone, outingDate, slots }: LiveDayViewProps) {

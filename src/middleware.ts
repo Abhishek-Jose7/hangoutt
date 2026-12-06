@@ -17,6 +17,9 @@ const isPublicRoute = createRouteMatcher([
   '/api/places/venue-photo(.*)',
   '/share/(.*)',
   '/api/share/(.*)',
+  '/manifest.webmanifest',
+  '/sw.js',
+  '/icons/(.*)',
 ]);
 
 const isAdminRoute = createRouteMatcher([

@@ -37,7 +37,7 @@ export const MUMBAI_ZONES: CandidateZone[] = [
   { name: 'Santacruz', lat: 19.0824, lng: 72.8425 },
   { name: 'Juhu', lat: 19.1075, lng: 72.8263 },
   { name: 'Vile Parle', lat: 19.0990, lng: 72.8486 },
-  { name: 'Andheri', lat: 19.1136, lng: 72.8697 },
+  { name: 'Andheri', lat: 19.1197, lng: 72.8464 },
   { name: 'Versova', lat: 19.1385, lng: 72.8116 },
   { name: 'Jogeshwari', lat: 19.1346, lng: 72.8456 },
   { name: 'Goregaon', lat: 19.1544, lng: 72.8482 },
@@ -54,8 +54,18 @@ export const MUMBAI_ZONES: CandidateZone[] = [
   { name: 'Powai', lat: 19.1176, lng: 72.9060 },
   { name: 'Bhandup', lat: 19.1519, lng: 72.9396 },
   { name: 'Mulund', lat: 19.1724, lng: 72.9596 },
-  { name: 'Thane', lat: 19.2183, lng: 72.9781 },
+  { name: 'Thane', lat: 19.1980, lng: 72.9710 },
+  { name: 'Bhiwandi', lat: 19.2967, lng: 73.0631 },
   { name: 'Dombivli', lat: 19.2149, lng: 73.0893 },
+  { name: 'Kalyan', lat: 19.2403, lng: 73.1305 },
+  { name: 'Ulhasnagar', lat: 19.2215, lng: 73.1644 },
+  { name: 'Ambernath', lat: 19.2060, lng: 73.1850 },
+  { name: 'Badlapur', lat: 19.1590, lng: 73.2240 },
+  // Outer Western Suburbs (Mira-Bhayandar / Vasai-Virar)
+  { name: 'Mira Road', lat: 19.2815, lng: 72.8559 },
+  { name: 'Bhayandar', lat: 19.3120, lng: 72.8510 },
+  { name: 'Vasai', lat: 19.3820, lng: 72.8320 },
+  { name: 'Virar', lat: 19.4570, lng: 72.8110 },
   // Harbour Line / Navi Mumbai
   { name: 'Mankhurd', lat: 19.0683, lng: 72.9272 },
   { name: 'Vashi', lat: 19.0745, lng: 72.9978 },
@@ -94,7 +104,7 @@ type MumbaiCorridor =
   | 'HARBOUR_NAVI';
 
 export function getMumbaiCorridor(p: LatLng): MumbaiCorridor {
-  if (p.lng >= 72.97 && p.lat < 19.17) return 'HARBOUR_NAVI';
+  if (p.lng >= 72.97 && p.lng <= 73.15 && p.lat < 19.17) return 'HARBOUR_NAVI';
   if (p.lat < 19.015 && p.lng < 72.88) return 'SOUTH';
   // Harbour/Central junctions (Kurla, Sion, Chunabhatti, Wadala) sit east of 72.862 below lat 19.09
   if (p.lng >= 72.862 && p.lat < 19.12 && !(p.lat >= 19.065 && p.lng < 72.875)) {
@@ -131,6 +141,13 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
 
   // Direct Harbour nodes connecting to Navi Mumbai (Kurla, Chunabhatti, Chembur, Mankhurd)
   const isHarbourTrunkPoint = (p: LatLng) => p.lat <= 19.076 && p.lng >= 72.875 && p.lng < 72.97;
+  // Central-Western Dual Trunk Hub (Dadar / Parel / Prabhadevi / Matunga Central trunk)
+  const isCentralDualHub = (p: LatLng) => p.lat >= 18.995 && p.lat <= 19.035 && p.lng >= 72.835 && p.lng <= 72.862;
+  // Harbour <-> Western junctions (Bandra, BKC, Khar, Santacruz, Dadar, Matunga, Wadala)
+  const isWesternHarbourLinkPoint = (p: LatLng) => p.lat >= 19.005 && p.lat <= 19.105 && p.lng >= 72.82 && p.lng <= 72.885;
+  // Sanjay Gandhi National Park barrier (Western suburbs north of ~19.14 vs Eastern Central North / Airoli)
+  const isWestNorthSGNP = (p: LatLng) => p.lat >= 19.14 && p.lng < 72.885;
+  const isEastAcrossSGNP = (p: LatLng) => p.lat >= 19.115 && p.lng >= 72.92;
 
   // Direct trunk lines (Western, Central, Harbour direct CSMT/Kurla/Mankhurd <-> Vashi/Panvel)
   if (
@@ -139,22 +156,50 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
     (pair.has('WESTERN_CORE') && pair.has('SOUTH')) ||
     (pair.has('CENTRAL_NORTH') && (pair.has('CENTRAL_CORE') || pair.has('SOUTH'))) ||
     (pair.has('CENTRAL_CORE') && pair.has('SOUTH')) ||
+    ((isCentralDualHub(a) && (cb === 'CENTRAL_CORE' || cb === 'CENTRAL_NORTH')) ||
+      (isCentralDualHub(b) && (ca === 'CENTRAL_CORE' || ca === 'CENTRAL_NORTH'))) ||
     (pair.has('CENTRAL_CORE') && pair.has('HARBOUR_NAVI') && (isHarbourTrunkPoint(a) || isHarbourTrunkPoint(b)))
   ) {
-    const isEastSuburbanOuter = pair.has('CENTRAL_NORTH') && Math.max(a.lng, b.lng) > 73.04;
+    const isEastSuburbanOuter = ca !== cb && pair.has('CENTRAL_NORTH') && Math.max(a.lng, b.lng) > 73.04;
     return isEastSuburbanOuter
       ? { corridorFactor: 1.24, minsPerKm: 1.5, interchangePenalty: 4, extraFare: 5 }
       : { corridorFactor: 1.16, minsPerKm: 1.32, interchangePenalty: 0, extraFare: 0 };
   }
 
-  // Powai/Ghatkopar/Vikhroli <-> Harbour/Navi requires feeder/interchange via Kurla, Ghatkopar or Vikhroli
+  // SGNP Forest Barrier: no rail through Sanjay Gandhi National Park (e.g. Borivali <-> Bhandup/Mulund/Thane/Airoli)
+  if (
+    (isWestNorthSGNP(a) && isEastAcrossSGNP(b)) ||
+    (isWestNorthSGNP(b) && isEastAcrossSGNP(a))
+  ) {
+    return { corridorFactor: 1.88, minsPerKm: 1.75, interchangePenalty: 16, extraFare: 10 };
+  }
+
+  // Western Suburbs <-> Central Core via Andheri-Ghatkopar Metro Line 1 or Dadar-Kurla/Sion
+  if (
+    (pair.has('WESTERN_NORTH') || pair.has('WESTERN_CORE')) &&
+    pair.has('CENTRAL_CORE')
+  ) {
+    const viaMetro1 = pair.has('WESTERN_CORE') ? 5 : 8;
+    return { corridorFactor: 1.24, minsPerKm: 1.48, interchangePenalty: viaMetro1, extraFare: 10 };
+  }
+
+  // Harbour / Navi Mumbai <-> Central Core (Ghatkopar/Powai/Vikhroli via Kurla or Trans-Harbour)
   if (pair.has('CENTRAL_CORE') && pair.has('HARBOUR_NAVI')) {
-    return { corridorFactor: 1.22, minsPerKm: 1.48, interchangePenalty: 8, extraFare: 5 };
+    return { corridorFactor: 1.20, minsPerKm: 1.42, interchangePenalty: 6, extraFare: 5 };
+  }
+
+  // Harbour / Navi Mumbai <-> Bandra / Dadar / BKC / Santacruz via Wadala-Bandra branch or Kurla
+  if (
+    pair.has('HARBOUR_NAVI') &&
+    pair.has('WESTERN_CORE') &&
+    (isWesternHarbourLinkPoint(a) || isWesternHarbourLinkPoint(b))
+  ) {
+    return { corridorFactor: 1.24, minsPerKm: 1.46, interchangePenalty: 7, extraFare: 5 };
   }
 
   // Harbour / South across creek to Navi Mumbai (via Wadala/Vashi Bridge)
   if (pair.has('SOUTH') && pair.has('HARBOUR_NAVI')) {
-    return { corridorFactor: 1.36, minsPerKm: 1.52, interchangePenalty: 6, extraFare: 5 };
+    return { corridorFactor: 1.34, minsPerKm: 1.5, interchangePenalty: 6, extraFare: 5 };
   }
 
   // Trans-Harbour Line connects Thane directly with Navi Mumbai (Airoli -> Panvel)
@@ -165,17 +210,14 @@ function getCorridorRouteParams(a: LatLng, b: LatLng): {
       : { corridorFactor: 1.2, minsPerKm: 1.45, interchangePenalty: 4, extraFare: 0 };
   }
 
-  // Single junction/Metro interchange (Western Core <-> Central Core/North e.g. Andheri <-> Ghatkopar/Powai)
-  if (
-    (pair.has('WESTERN_CORE') && pair.has('CENTRAL_CORE')) ||
-    (pair.has('WESTERN_CORE') && pair.has('CENTRAL_NORTH'))
-  ) {
-    return { corridorFactor: 1.22, minsPerKm: 1.5, interchangePenalty: 6, extraFare: 5 };
+  // Single junction transfer (Western Core <-> Central North e.g. Bandra <-> Thane/Mulund)
+  if (pair.has('WESTERN_CORE') && pair.has('CENTRAL_NORTH')) {
+    return { corridorFactor: 1.26, minsPerKm: 1.55, interchangePenalty: 9, extraFare: 5 };
   }
 
-  // Multi-line transfer across park/creek (e.g. Virar <-> Seawoods, Borivali <-> Thane)
+  // Multi-line cross-corridor transfer across creek + trunk (e.g. Virar <-> Seawoods)
   if (pair.has('WESTERN_NORTH') && pair.has('HARBOUR_NAVI')) {
-    return { corridorFactor: 1.32, minsPerKm: 1.88, interchangePenalty: 20, extraFare: 10 };
+    return { corridorFactor: 1.34, minsPerKm: 1.92, interchangePenalty: 22, extraFare: 10 };
   }
   return { corridorFactor: 1.3, minsPerKm: 1.8, interchangePenalty: 16, extraFare: 10 };
 }
@@ -211,18 +253,20 @@ export function estimateMumbaiCorridorTravel(from: LatLng, to: LatLng, outingTim
   let trainTime = 0;
   let trainCost = 0;
 
-  if (dist < 2) {
-    walkingTime = Math.round(corridorDist * 11.5);
-  } else if (dist >= 2 && dist < 5.5) {
-    walkingTime = Math.round(0.55 * 11.5);
-    const autoDist = Math.max(0.5, corridorDist - 0.55);
-    autoTime = Math.round(autoDist * (isPeakTraffic ? 5.2 : 3.6));
+  if (dist < 0.85) {
+    // Truly walkable inner-pocket hop (<= ~1.1 km road, <= 13 mins)
+    walkingTime = Math.max(2, Math.round(corridorDist * 11.5));
+  } else if (dist >= 0.85 && dist < 5.5) {
+    // Auto / cab leg with short kerb walk — avoids suggesting 20-30 min walks
+    walkingTime = 4;
+    const autoDist = Math.max(0.5, corridorDist - 0.35);
+    autoTime = Math.max(4, Math.round(autoDist * (isPeakTraffic ? 4.8 : 3.4)));
     autoCost = Math.round(26 + Math.max(0, autoDist - 1.5) * 17);
   } else {
-    walkingTime = Math.round(1.3 * 11.5);
-    autoTime = Math.round(1.5 * (isPeakTraffic ? 5.2 : 3.6));
+    walkingTime = 8;
+    autoTime = Math.round(1.1 * (isPeakTraffic ? 4.8 : 3.4));
     autoCost = 26;
-    const trainDist = Math.max(0, corridorDist - 2.5);
+    const trainDist = Math.max(0, corridorDist - 2.2);
     trainTime = Math.round(trainDist * minsPerKm) + 8 + interchangePenalty;
     trainCost = (trainDist < 10 ? 10 : trainDist < 25 ? 15 : trainDist < 45 ? 25 : 35) + extraFare;
   }

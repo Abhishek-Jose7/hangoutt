@@ -5,8 +5,8 @@ import PageContainer from '@/components/shared/PageContainer';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Loader2, Search, ArrowUpDown, RefreshCw, SlidersHorizontal, MapPin, Star, IndianRupee, Eye, EyeOff, Plus, Edit, Trash2 } from 'lucide-react';
-import { getAdminPlacesPaginated, curatePlaceAction, addPlaceAction, updatePlaceAction, deletePlaceAction } from '@/actions/admin';
+import { Loader2, Search, ArrowUpDown, RefreshCw, SlidersHorizontal, MapPin, Star, IndianRupee, Eye, EyeOff, Plus, Edit, Trash2, Check, Layers } from 'lucide-react';
+import { getAdminPlacesPaginated, curatePlaceAction, addPlaceAction, updatePlaceAction, deletePlaceAction, batchAdminPlacesAction, type BatchPlaceOperation } from '@/actions/admin';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
@@ -72,6 +72,11 @@ export default function AdminPlacesPage() {
   const [formValues, setFormValues] = useState(initialFormValues);
   const [actionLoading, setActionLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchMode, setBatchMode] = useState(false);
+  const [pendingOps, setPendingOps] = useState<Record<string, BatchPlaceOperation>>({});
+  const [bulkBoostInput, setBulkBoostInput] = useState('1.5');
+  const [isApplyingBatch, setIsApplyingBatch] = useState(false);
   const fetchSeqRef = React.useRef(0);
 
   const startEdit = (place: PlaceData) => {
@@ -95,18 +100,34 @@ export default function AdminPlacesPage() {
   };
 
   const handleDelete = async (placeId: string) => {
+    if (batchMode) {
+      setPlaces(prev => prev.filter(p => p.id !== placeId));
+      setTotalPlaces(t => Math.max(0, t - 1));
+      setPendingOps(prev => ({
+        ...prev,
+        [placeId]: { placeId, action: 'delete' },
+      }));
+      toast.info('Queued delete. Click Save All when ready.');
+      return;
+    }
     if (deletingId === placeId) return;
-    if (!confirm('Are you sure you want to delete this place? This will permanently remove it from both local SQLite and remote D1 databases.')) {
+    if (!confirm('Are you sure you want to delete this place? This will permanently remove it from the database.')) {
       return;
     }
     setDeletingId(placeId);
     const previousPlaces = [...places];
     setPlaces(prev => prev.filter(p => p.id !== placeId));
     setTotalPlaces(t => Math.max(0, t - 1));
+    setSelectedIds(prev => {
+      if (!prev.has(placeId)) return prev;
+      const next = new Set(prev);
+      next.delete(placeId);
+      return next;
+    });
     try {
       const res = await deletePlaceAction(placeId);
       if (res.success) {
-        toast.success('Place deleted successfully.');
+        toast.success('Place deleted in-place.');
       } else {
         toast.error(res.error?.message || 'Failed to delete place.');
         setPlaces(previousPlaces);
@@ -125,27 +146,49 @@ export default function AdminPlacesPage() {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionLoading(true);
+    const payload = {
+      name: formValues.name,
+      address: formValues.address,
+      lat: parseFloat(formValues.lat),
+      lng: parseFloat(formValues.lng),
+      rating: parseFloat(formValues.rating || '0'),
+      reviewCount: parseInt(formValues.reviewCount || '0'),
+      mandatoryCost: parseInt(formValues.mandatoryCost || '0'),
+      optionalCostMin: parseInt(formValues.optionalCostMin || '0'),
+      optionalCostMax: parseInt(formValues.optionalCostMax || '0'),
+      categories: formValues.categories,
+      isFeatured: formValues.isFeatured ? 1 : 0,
+      isHidden: formValues.isHidden ? 1 : 0,
+      boostFactor: parseFloat(formValues.boostFactor || '1.0'),
+    };
     try {
-      const res = await addPlaceAction({
-        name: formValues.name,
-        address: formValues.address,
-        lat: parseFloat(formValues.lat),
-        lng: parseFloat(formValues.lng),
-        rating: parseFloat(formValues.rating || '0'),
-        reviewCount: parseInt(formValues.reviewCount || '0'),
-        mandatoryCost: parseInt(formValues.mandatoryCost || '0'),
-        optionalCostMin: parseInt(formValues.optionalCostMin || '0'),
-        optionalCostMax: parseInt(formValues.optionalCostMax || '0'),
-        categories: formValues.categories,
-        isFeatured: formValues.isFeatured ? 1 : 0,
-        isHidden: formValues.isHidden ? 1 : 0,
-        boostFactor: parseFloat(formValues.boostFactor || '1.0'),
-      });
+      const res = await addPlaceAction(payload);
       if (res.success) {
-        toast.success('Place added successfully.');
+        const createdPlace: PlaceData = {
+          id: res.data || `MANUAL_${Date.now()}`,
+          name: payload.name,
+          address: payload.address,
+          lat: payload.lat,
+          lng: payload.lng,
+          rating: payload.rating,
+          reviewCount: payload.reviewCount,
+          mandatoryCost: payload.mandatoryCost,
+          optionalCostMin: payload.optionalCostMin,
+          optionalCostMax: payload.optionalCostMax,
+          popularity: 0,
+          budgetFriendliness: 0,
+          overall: 0,
+          categories: payload.categories.toUpperCase(),
+          isFeatured: payload.isFeatured,
+          isHidden: payload.isHidden,
+          boostFactor: payload.boostFactor,
+          zoneName: 'Mumbai',
+        };
+        setPlaces(prev => [createdPlace, ...prev]);
+        setTotalPlaces(t => t + 1);
+        toast.success('Place added without page reload.');
         setIsCreateOpen(false);
         setFormValues(initialFormValues);
-        fetchPlaces();
       } else {
         toast.error(res.error?.message || 'Failed to create place.');
       }
@@ -161,28 +204,48 @@ export default function AdminPlacesPage() {
     e.preventDefault();
     if (!editingPlaceId) return;
     setActionLoading(true);
+    const payload = {
+      name: formValues.name,
+      address: formValues.address,
+      lat: parseFloat(formValues.lat),
+      lng: parseFloat(formValues.lng),
+      rating: parseFloat(formValues.rating || '0'),
+      reviewCount: parseInt(formValues.reviewCount || '0'),
+      mandatoryCost: parseInt(formValues.mandatoryCost || '0'),
+      optionalCostMin: parseInt(formValues.optionalCostMin || '0'),
+      optionalCostMax: parseInt(formValues.optionalCostMax || '0'),
+      categories: formValues.categories,
+      isFeatured: formValues.isFeatured ? 1 : 0,
+      isHidden: formValues.isHidden ? 1 : 0,
+      boostFactor: parseFloat(formValues.boostFactor || '1.0'),
+    };
     try {
-      const res = await updatePlaceAction(editingPlaceId, {
-        name: formValues.name,
-        address: formValues.address,
-        lat: parseFloat(formValues.lat),
-        lng: parseFloat(formValues.lng),
-        rating: parseFloat(formValues.rating || '0'),
-        reviewCount: parseInt(formValues.reviewCount || '0'),
-        mandatoryCost: parseInt(formValues.mandatoryCost || '0'),
-        optionalCostMin: parseInt(formValues.optionalCostMin || '0'),
-        optionalCostMax: parseInt(formValues.optionalCostMax || '0'),
-        categories: formValues.categories,
-        isFeatured: formValues.isFeatured ? 1 : 0,
-        isHidden: formValues.isHidden ? 1 : 0,
-        boostFactor: parseFloat(formValues.boostFactor || '1.0'),
-      });
+      const res = await updatePlaceAction(editingPlaceId, payload);
       if (res.success) {
-        toast.success('Place updated successfully.');
+        setPlaces(prev => prev.map(p => (
+          p.id === editingPlaceId
+            ? {
+                ...p,
+                name: payload.name,
+                address: payload.address,
+                lat: payload.lat,
+                lng: payload.lng,
+                rating: payload.rating,
+                reviewCount: payload.reviewCount,
+                mandatoryCost: payload.mandatoryCost,
+                optionalCostMin: payload.optionalCostMin,
+                optionalCostMax: payload.optionalCostMax,
+                categories: payload.categories.toUpperCase(),
+                isFeatured: payload.isFeatured,
+                isHidden: payload.isHidden,
+                boostFactor: payload.boostFactor,
+              }
+            : p
+        )));
+        toast.success('Place updated in-place.');
         setIsEditOpen(false);
         setEditingPlaceId(null);
         setFormValues(initialFormValues);
-        fetchPlaces();
       } else {
         toast.error(res.error?.message || 'Failed to update place.');
       }
@@ -194,9 +257,9 @@ export default function AdminPlacesPage() {
     }
   };
 
-  const fetchPlaces = React.useCallback(async (targetPage = page) => {
+  const fetchPlaces = React.useCallback(async (targetPage = page, opts?: { silent?: boolean }) => {
     const seq = ++fetchSeqRef.current;
-    setLoading(true);
+    if (!opts?.silent) setLoading(true);
     try {
       const res = await getAdminPlacesPaginated({
         page: targetPage,
@@ -222,7 +285,7 @@ export default function AdminPlacesPage() {
       console.error('Error fetching places:', err);
       toast.error('An unexpected error occurred while fetching places.');
     } finally {
-      if (seq === fetchSeqRef.current) setLoading(false);
+      if (seq === fetchSeqRef.current && !opts?.silent) setLoading(false);
     }
   }, [page, pageSize, debouncedSearch, selectedCategory, visibilityFilter, sortField, sortOrder]);
 
@@ -241,18 +304,133 @@ export default function AdminPlacesPage() {
         : p
     )));
 
+    if (batchMode) {
+      setPendingOps(prev => ({
+        ...prev,
+        [placeId]: {
+          placeId,
+          action: 'curate',
+          isFeatured: finalFeatured,
+          isHidden: finalHidden,
+          boostFactor: finalBoost,
+        },
+      }));
+      return;
+    }
+
     try {
       const res = await curatePlaceAction(placeId, finalFeatured, finalHidden, finalBoost);
       if (res.success) {
-        toast.success('Curation parameters updated.');
+        toast.success('Updated in-place.');
       } else {
         toast.error(res.error?.message || 'Failed to update curation parameters.');
-        void fetchPlaces(); // Revert state
+        void fetchPlaces(page, { silent: true }); // Silent revert without table reload flicker
       }
     } catch (err) {
       console.error('Curation action failed:', err);
       toast.error('An unexpected error occurred during curation.');
-      void fetchPlaces(); // Revert state
+      void fetchPlaces(page, { silent: true });
+    }
+  };
+
+  const pendingCount = Object.keys(pendingOps).length;
+
+  const handleFlushPendingBatch = async () => {
+    const ops = Object.values(pendingOps);
+    if (ops.length === 0 || isApplyingBatch) return;
+    setIsApplyingBatch(true);
+    try {
+      const res = await batchAdminPlacesAction(ops);
+      if (res.success) {
+        toast.success(`Saved ${res.data.applied} changes together.${res.data.failed > 0 ? ` (${res.data.failed} failed)` : ''}`);
+        setPendingOps({});
+        if (res.data.failed > 0) {
+          void fetchPlaces(page, { silent: true });
+        }
+      } else {
+        toast.error(res.error?.message || 'Batch save failed.');
+      }
+    } catch {
+      toast.error('Failed saving batched changes.');
+    } finally {
+      setIsApplyingBatch(false);
+    }
+  };
+
+  const applyBulkToSelected = async (
+    mode: 'feature' | 'unfeature' | 'hide' | 'unhide' | 'boost' | 'delete'
+  ) => {
+    const targetIds = Array.from(selectedIds);
+    if (targetIds.length === 0 || isApplyingBatch) return;
+    if (mode === 'delete' && !confirm(`Delete ${targetIds.length} selected places together?`)) {
+      return;
+    }
+    const boostNum = Math.max(0.1, Math.min(10, parseFloat(bulkBoostInput) || 1.0));
+    const ops: BatchPlaceOperation[] = [];
+    const targetSet = new Set(targetIds);
+
+    for (const id of targetIds) {
+      const row = places.find((p) => p.id === id);
+      if (!row) continue;
+      if (mode === 'delete') {
+        ops.push({ placeId: id, action: 'delete' });
+      } else {
+        ops.push({
+          placeId: id,
+          action: 'curate',
+          isFeatured: mode === 'feature' ? 1 : mode === 'unfeature' ? 0 : row.isFeatured,
+          isHidden: mode === 'hide' ? 1 : mode === 'unhide' ? 0 : row.isHidden,
+          boostFactor: mode === 'boost' ? boostNum : row.boostFactor,
+        });
+      }
+    }
+
+    // Apply immediately in-place to UI
+    if (mode === 'delete') {
+      setPlaces((prev) => prev.filter((p) => !targetSet.has(p.id)));
+      setTotalPlaces((t) => Math.max(0, t - ops.length));
+      setSelectedIds(new Set());
+    } else {
+      setPlaces((prev) =>
+        prev.map((p) => {
+          if (!targetSet.has(p.id)) return p;
+          return {
+            ...p,
+            isFeatured: mode === 'feature' ? 1 : mode === 'unfeature' ? 0 : p.isFeatured,
+            isHidden: mode === 'hide' ? 1 : mode === 'unhide' ? 0 : p.isHidden,
+            boostFactor: mode === 'boost' ? boostNum : p.boostFactor,
+          };
+        })
+      );
+    }
+
+    if (batchMode) {
+      setPendingOps((prev) => {
+        const next = { ...prev };
+        for (const op of ops) next[op.placeId] = op;
+        return next;
+      });
+      setSelectedIds(new Set());
+      toast.info(`Queued ${ops.length} updates. Click Save All (${Object.keys(pendingOps).length + ops.length}) to apply together.`);
+      return;
+    }
+
+    setIsApplyingBatch(true);
+    try {
+      const res = await batchAdminPlacesAction(ops);
+      if (res.success) {
+        toast.success(`Updated ${res.data.applied} places together.`);
+        setSelectedIds(new Set());
+        if (res.data.failed > 0) void fetchPlaces(page, { silent: true });
+      } else {
+        toast.error(res.error?.message || 'Bulk action failed.');
+        void fetchPlaces(page, { silent: true });
+      }
+    } catch {
+      toast.error('Bulk action failed.');
+      void fetchPlaces(page, { silent: true });
+    } finally {
+      setIsApplyingBatch(false);
     }
   };
 
@@ -349,6 +527,36 @@ export default function AdminPlacesPage() {
                   Page {page}/{totalPages} • Total {totalPlaces}
                 </span>
 
+                {/* Batch Mode Toggle */}
+                <Button
+                  type="button"
+                  onClick={() => setBatchMode(b => !b)}
+                  variant="outline"
+                  size="sm"
+                  className={`text-[10px] font-mono font-bold uppercase tracking-widest rounded-[8px] px-3 py-2 flex items-center gap-1.5 ${
+                    batchMode
+                      ? 'border-[#DC143C] bg-[#DC143C]/15 text-white'
+                      : 'border-stone-850 bg-stone-950/50 hover:bg-stone-900 text-neutral-300'
+                  }`}
+                  title="Queue multiple edits across places and save them all together"
+                >
+                  <Layers className="h-3.5 w-3.5 text-[#DC143C]" />
+                  <span>{batchMode ? 'Batch Queue: ON' : 'Batch Mode'}</span>
+                </Button>
+
+                {pendingCount > 0 && (
+                  <Button
+                    type="button"
+                    disabled={isApplyingBatch}
+                    onClick={() => void handleFlushPendingBatch()}
+                    size="sm"
+                    className="bg-[#DC143C] hover:bg-[#B80F2E] text-white text-[10px] font-mono font-bold uppercase tracking-widest rounded-[8px] px-3.5 py-2 flex items-center gap-1.5"
+                  >
+                    {isApplyingBatch ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                    <span>Save All ({pendingCount})</span>
+                  </Button>
+                )}
+
                 {/* Add Place button */}
                 <Button
                   onClick={() => {
@@ -384,12 +592,42 @@ export default function AdminPlacesPage() {
         {/* Tabular Data Panel */}
         <Card className="border border-stone-900/60 rounded-[12px] bg-stone-950/45 shadow-lg backdrop-blur-md overflow-hidden">
           <CardHeader className="border-b border-stone-900/40 pb-4">
-            <CardTitle className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#DC143C]">
-              Venues Table
-            </CardTitle>
-            <CardDescription className="text-xs text-neutral-450 font-sans font-light">
-              Interactive grid listing details, costs, and scoring metrics for all verified places.
-            </CardDescription>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#DC143C]">
+                  Venues Table
+                </CardTitle>
+                <CardDescription className="text-xs text-neutral-450 font-sans font-light">
+                  Interactive grid listing details, costs, and scoring metrics. All actions update in-place without reloading.
+                </CardDescription>
+              </div>
+              {selectedIds.size > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-stone-800 bg-stone-950 p-2">
+                  <span className="px-2 text-[10px] font-mono font-bold text-white">
+                    {selectedIds.size} selected
+                  </span>
+                  <Button type="button" size="xs" variant="outline" disabled={isApplyingBatch} onClick={() => void applyBulkToSelected('feature')} className="border-stone-800 bg-stone-900 text-[10px] font-mono text-neutral-200">Feature</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={isApplyingBatch} onClick={() => void applyBulkToSelected('unfeature')} className="border-stone-800 bg-stone-900 text-[10px] font-mono text-neutral-200">Unfeature</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={isApplyingBatch} onClick={() => void applyBulkToSelected('hide')} className="border-stone-800 bg-stone-900 text-[10px] font-mono text-neutral-200">Hide</Button>
+                  <Button type="button" size="xs" variant="outline" disabled={isApplyingBatch} onClick={() => void applyBulkToSelected('unhide')} className="border-stone-800 bg-stone-900 text-[10px] font-mono text-neutral-200">Show</Button>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="10"
+                      value={bulkBoostInput}
+                      onChange={(e) => setBulkBoostInput(e.target.value)}
+                      className="w-14 rounded border border-stone-800 bg-black px-1.5 py-0.5 text-[10px] font-mono text-white"
+                      aria-label="Bulk boost value"
+                    />
+                    <Button type="button" size="xs" variant="outline" disabled={isApplyingBatch} onClick={() => void applyBulkToSelected('boost')} className="border-stone-800 bg-stone-900 text-[10px] font-mono text-neutral-200">Boost</Button>
+                  </div>
+                  <Button type="button" size="xs" variant="outline" disabled={isApplyingBatch} onClick={() => void applyBulkToSelected('delete')} className="border-red-900/50 bg-red-950/40 text-[10px] font-mono text-red-400">Delete</Button>
+                  <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())} className="text-[10px] font-mono text-neutral-400">Clear</Button>
+                </div>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             {loading ? (
@@ -408,6 +646,21 @@ export default function AdminPlacesPage() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-stone-900/80 bg-stone-950/80 text-[10px] font-mono uppercase tracking-widest text-neutral-500 select-none">
+                      <th className="py-3 px-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={filteredAndSortedPlaces.length > 0 && filteredAndSortedPlaces.every(p => selectedIds.has(p.id))}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds(new Set(filteredAndSortedPlaces.map(p => p.id)));
+                            } else {
+                              setSelectedIds(new Set());
+                            }
+                          }}
+                          className="accent-[#DC143C] h-3.5 w-3.5 rounded cursor-pointer"
+                          aria-label="Select all visible places"
+                        />
+                      </th>
                       <th className="py-3 px-4 font-semibold cursor-pointer hover:text-white transition-colors" onClick={() => handleSort('name')}>
                         <div className="flex items-center gap-1.5">
                           Name
@@ -444,11 +697,30 @@ export default function AdminPlacesPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-900/45 text-neutral-300 font-sans text-xs">
-                    {filteredAndSortedPlaces.map((place) => (
+                    {filteredAndSortedPlaces.map((place) => {
+                      const isRowPending = Boolean(pendingOps[place.id]);
+                      const isRowSelected = selectedIds.has(place.id);
+                      return (
                       <tr
                         key={place.id}
-                        className="hover:bg-stone-900/20 transition-colors group"
+                        className={`hover:bg-stone-900/20 transition-colors group ${isRowPending ? 'bg-[#DC143C]/[0.06]' : isRowSelected ? 'bg-stone-900/40' : ''}`}
                       >
+                        <td className="py-3 px-3">
+                          <input
+                            type="checkbox"
+                            checked={isRowSelected}
+                            onChange={(e) => {
+                              setSelectedIds(prev => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(place.id);
+                                else next.delete(place.id);
+                                return next;
+                              });
+                            }}
+                            className="accent-[#DC143C] h-3.5 w-3.5 rounded cursor-pointer"
+                            aria-label={`Select ${place.name}`}
+                          />
+                        </td>
                         {/* Name */}
                         <td className="py-3 px-4 font-semibold text-white group-hover:text-[#DC143C] transition-colors max-w-xs">
                           <div className="flex items-center gap-3">
@@ -575,19 +847,24 @@ export default function AdminPlacesPage() {
                             step="0.1"
                             min="0.1"
                             max="10.0"
-                            key={`${place.id}_${place.boostFactor}`}
-                            defaultValue={place.boostFactor}
+                            value={place.boostFactor}
+                            onChange={(e) => {
+                              const raw = parseFloat(e.target.value);
+                              if (!isNaN(raw)) {
+                                setPlaces(prev => prev.map(p => (p.id === place.id ? { ...p, boostFactor: raw } : p)));
+                              }
+                            }}
                             onBlur={(e) => {
                               const val = parseFloat(e.target.value);
-                              if (!isNaN(val) && val !== place.boostFactor) {
-                                handleCurate(place.id, { boostFactor: val });
+                              if (!isNaN(val)) {
+                                void handleCurate(place.id, { boostFactor: val });
                               }
                             }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 const val = parseFloat((e.target as HTMLInputElement).value);
-                                if (!isNaN(val) && val !== place.boostFactor) {
-                                  handleCurate(place.id, { boostFactor: val });
+                                if (!isNaN(val)) {
+                                  void handleCurate(place.id, { boostFactor: val });
                                   (e.target as HTMLInputElement).blur();
                                 }
                               }
@@ -617,7 +894,8 @@ export default function AdminPlacesPage() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

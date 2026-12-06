@@ -3,7 +3,7 @@ import { ArrowLeft, FileText } from 'lucide-react';
 
 export const metadata = {
   title: 'Terms of Service — Hangoutt',
-  description: 'Terms of service for Hangoutt (Mumbai, Navi Mumbai & Thane outing planner).',
+  description: 'Terms of service for Hangoutt (Mumbai Metropolitan Region outing planner).',
 };
 
 export default function TermsPage() {
@@ -24,13 +24,13 @@ export default function TermsPage() {
             Platform Agreement
           </div>
           <h1 className="font-heading text-4xl sm:text-5xl text-white">Terms of Service</h1>
-          <p className="text-xs font-mono text-stone-500">Mumbai, Navi Mumbai & Thane Release • Updated Dec 2026</p>
+          <p className="text-xs font-mono text-stone-500">Full MMR (Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar &amp; Panvel) Release • Updated Dec 2026</p>
         </header>
 
         <section className="space-y-4 text-sm text-stone-300 leading-relaxed">
           <h2 className="text-base font-bold text-white uppercase tracking-wider font-mono">1. Service Scope</h2>
           <p>
-            Hangoutt helps groups coordinate meetup locations, estimate transit time/cost across Mumbai local rail and road modes, and vote on venue itineraries across Mumbai, Navi Mumbai, and Thane.
+            Hangoutt helps groups coordinate meetup locations, estimate transit time/cost across MMR suburban rail, Metro, and road modes, and vote on venue itineraries across Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Ulhasnagar, Mira-Bhayandar, Vasai-Virar, and Panvel.
           </p>
 
           <h2 className="text-base font-bold text-white uppercase tracking-wider font-mono pt-2">2. Venue Pricing & Hours</h2>

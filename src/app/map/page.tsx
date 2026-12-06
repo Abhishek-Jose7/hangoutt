@@ -94,7 +94,7 @@ export default async function MapPage() {
               Interactive Map
             </h1>
             <p className="font-mono text-[9px] tracking-wider text-neutral-500 uppercase mt-1">
-              Mumbai, Navi Mumbai &amp; Thane Venue Catalog ({venues.length} featured spots)
+              Full MMR Venue Catalog ({venues.length} featured spots across Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli &amp; Vasai-Virar)
             </p>
           </div>
         </div>
@@ -109,10 +109,10 @@ export default async function MapPage() {
             [ Geographic Telemetry ]
           </span>
           <h2 className="text-3xl font-heading font-normal italic tracking-wide text-white">
-            Mumbai, Navi Mumbai &amp; Thane Explorer
+            Full MMR Catalog Explorer
           </h2>
           <p className="text-stone-400 font-sans font-light text-sm max-w-2xl leading-relaxed">
-            Explore curated hangout venues from our active regional catalog across South Mumbai, the suburbs, Navi Mumbai, and Thane. Click any marker to inspect details.
+            Explore curated hangout venues across the entire Mumbai Metropolitan Region — South Mumbai, Western &amp; Central suburbs, Mira-Bhayandar, Vasai-Virar, Thane, Kalyan-Dombivli, Ulhasnagar, Navi Mumbai &amp; Panvel. Click any marker to inspect details.
           </p>
         </div>
 
@@ -122,8 +122,8 @@ export default async function MapPage() {
           <div className="bg-stone-950/45 border border-stone-900/60 p-4 rounded-xl backdrop-blur-md">
             <h3 className="font-bold uppercase tracking-wider mb-2 text-[#DC143C]">Regional Coverage</h3>
             <p className="text-neutral-400 font-light text-[11px] leading-relaxed">
-              Mumbai • Navi Mumbai • Thane<br />
-              Bounds: 18.80°N – 19.50°N, 72.60°E – 73.30°E
+              Mumbai • Navi Mumbai • Thane • Kalyan-Dombivli • Vasai-Virar • Panvel<br />
+              Bounds: 18.70°N – 19.65°N, 72.60°E – 73.40°E
             </p>
           </div>
           <div className="bg-stone-950/45 border border-stone-900/60 p-4 rounded-xl backdrop-blur-md">

@@ -75,8 +75,12 @@ function formatDuration(value: number) {
   return hours ? `${hours}h ${minutes ? `${minutes}m` : ''}`.trim() : `${minutes}m`;
 }
 
+function googleSearchUrl(slot: any, zone: string) {
+  return `https://www.google.com/search?q=${encodeURIComponent(`${slot.venueName || slot.name}, ${slot.address || zone}, Mumbai`)}`;
+}
+
 function mapsUrl(slot: any, zone: string) {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${slot.venueName || slot.name}, ${zone}, Mumbai`)}`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${slot.venueName || slot.name}, ${zone}, Mumbai`)}`;
 }
 
 function venueUrl(slot: any) {
@@ -132,7 +136,7 @@ export default function QuickPlanPage() {
   async function generate(isReRoll = false) {
     if (loading) return;
     if (!location.trim()) {
-      const msg = 'Add a neighbourhood, landmark, or place in Mumbai, Navi Mumbai, or Thane.';
+      const msg = 'Add a neighbourhood, station, or place across MMR (Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar, Panvel).';
       setPlanError(msg);
       toast.error(msg);
       return;
@@ -280,7 +284,7 @@ export default function QuickPlanPage() {
                 />
                 {mode === 'AREA' && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {['Bandra', 'Colaba', 'Powai', 'Lower Parel', 'Thane', 'Vashi', 'Kharghar'].map((area) => (
+                    {['Bandra', 'Colaba', 'Powai', 'Lower Parel', 'Thane', 'Vashi', 'Kharghar', 'Kalyan', 'Vasai', 'Panvel'].map((area) => (
                       <button
                         key={area}
                         type="button"
@@ -292,7 +296,7 @@ export default function QuickPlanPage() {
                     ))}
                   </div>
                 )}
-                <p className="mt-1.5 text-[11px] text-neutral-500">{MODES[mode].hint} (Mumbai, Navi Mumbai &amp; Thane)</p>
+                <p className="mt-1.5 text-[11px] text-neutral-500">{MODES[mode].hint} (Full MMR: Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar &amp; Panvel)</p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -606,7 +610,7 @@ export default function QuickPlanPage() {
                                     </div>
                                     <h4 className="mt-1 truncate text-sm font-semibold text-white group-hover:text-[#ff6b7e] transition-colors">
                                       <a
-                                        href={mapsUrl(slot, areaName)}
+                                        href={googleSearchUrl(slot, areaName)}
                                         target="_blank"
                                         rel="noreferrer"
                                         className="hover:underline"

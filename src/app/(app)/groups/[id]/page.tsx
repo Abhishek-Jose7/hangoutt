@@ -15,9 +15,9 @@ import { submitMemberVibes, updateMemberPresenceAction, leaveGroup, removeMember
 import { generatePlan, getPlansForGroupAction } from '@/actions/planner';
 import { createVote, closeVoting, countVotes, getUserVoteForGroup } from '@/actions/votes';
 import FinalizedItineraryMapPanel, { buildPlaceGoogleUrl } from '@/components/FinalizedItineraryMapPanel';
+import ItineraryJourneyTimeline from '@/components/ItineraryJourneyTimeline';
 
 const OutingFeedback = dynamic(() => import('@/components/OutingFeedback').then((m) => m.OutingFeedback), { ssr: false });
-const LiveDayView = dynamic(() => import('@/components/LiveDayView'), { ssr: false });
 import { Users, DollarSign, MapPin, Sparkles, Share2, Shield, ArrowRight, Loader2, Heart, RefreshCw, Vote, Check, X, Clock, BookOpen, Wallet, List, Archive, Trash2, LogOut, ExternalLink, Calendar, Sun } from 'lucide-react';
 import { toast } from 'sonner';
 import { useRouter, useParams } from 'next/navigation';
@@ -814,24 +814,24 @@ export default function GroupDetailsPage() {
   const hasSubmittedSelf = currentUser.budget !== null && currentUser.location !== null;
 
   return (
-    <main className="relative min-h-screen pt-10 pb-24 md:pb-10 bg-black text-[#e5e2e1] overflow-x-hidden">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-6 relative z-10">
+    <main className="relative min-h-screen pt-3 sm:pt-8 pb-20 md:pb-10 bg-black text-[#e5e2e1] overflow-x-hidden">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex flex-col gap-4 sm:gap-6 relative z-10">
 
         {/* Protocol Header */}
-        <div className="border-l-4 border-[#DC143C] pl-6 py-3 bg-[#0e0e0e]/40 rounded-r-[4px] flex flex-col md:flex-row md:items-center md:justify-between gap-4 animate-in fade-in slide-in-from-top-3 duration-300">
+        <div className="border-l-4 border-[#DC143C] pl-3.5 sm:pl-6 py-2 sm:py-3 bg-[#0e0e0e]/40 rounded-r-[4px] flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 sm:gap-4 animate-in fade-in slide-in-from-top-3 duration-300">
           <div className="flex-1 min-w-0">
-            <div className="border border-[#DC143C]/40 bg-[#DC143C]/5 rounded-[4px] px-2.5 py-1 text-[9px] font-mono font-bold tracking-wider text-[#DC143C] flex items-center gap-1.5 w-fit mb-3">
-              <Shield className="h-3.5 w-3.5 text-[#DC143C]" />
+            <div className="border border-[#DC143C]/40 bg-[#DC143C]/5 rounded-[4px] px-2 py-0.5 text-[9px] font-mono font-bold tracking-wider text-[#DC143C] flex items-center gap-1.5 w-fit mb-1.5 sm:mb-2.5">
+              <Shield className="h-3 w-3 text-[#DC143C]" />
               <span>STATUS: {group.status.replace('_', ' ')}</span>
             </div>
-            <h1 className="font-sans text-2xl md:text-3xl font-extrabold text-white uppercase leading-none tracking-wide">
+            <h1 className="font-sans text-lg sm:text-2xl md:text-3xl font-extrabold text-white uppercase leading-tight tracking-wide truncate">
               GROUP: {group.name}
             </h1>
-            <p className="font-mono text-[10px] text-neutral-400 mt-2.5 flex flex-wrap items-center gap-2 uppercase">
-              <span>UUID: {group.id.substring(0, 8).toUpperCase()}</span>
-              <span className="text-neutral-700">|</span>
-              <span>INVITE CODE:</span>
-              <code className="bg-[#DC143C]/10 border border-[#DC143C]/30 px-2 py-0.5 rounded-[4px] text-[#DC143C] font-mono select-all font-bold text-[11px] tracking-wide">{group.inviteCode}</code>
+            <p className="font-mono text-[10px] text-neutral-400 mt-1.5 sm:mt-2 flex flex-wrap items-center gap-1.5 sm:gap-2 uppercase">
+              <span className="hidden sm:inline">UUID: {group.id.substring(0, 8).toUpperCase()}</span>
+              <span className="hidden sm:inline text-neutral-700">|</span>
+              <span>CODE:</span>
+              <code className="bg-[#DC143C]/10 border border-[#DC143C]/30 px-1.5 py-0.5 rounded-[4px] text-[#DC143C] font-mono select-all font-bold text-[10px] sm:text-[11px] tracking-wide">{group.inviteCode}</code>
             </p>
           </div>
 
@@ -944,33 +944,18 @@ export default function GroupDetailsPage() {
             {(group.status === 'COMPLETED' || group.status === 'ARCHIVED') ? (
               (() => {
                 const winner = plans.find((p: any) => p.id === group.winningPlanId) || plans[0];
+                const winnerSlots = [...(winner.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder);
                 return (
                   <>
-                    <LiveDayView
-                      planName={winner.name}
-                      meetupZone={winner.meetupZone}
-                      outingDate={group.outingDate}
-                      slots={(winner.slots ?? []).map((s: any) => ({
-                        slotOrder: s.slotOrder,
-                        name: s.name,
-                        venueName: s.venueName,
-                        category: s.category,
-                        arrivalTime: s.arrivalTime,
-                        durationMinutes: s.durationMinutes,
-                        estimatedCostPerHead: s.estimatedCostPerHead,
-                        note: s.note,
-                        link: s.link,
-                      }))}
-                    />
-                    <Card className="relative overflow-hidden border border-[#353534] rounded-[12px] bg-[#0e0e0e]/90 backdrop-blur-md shadow-lg p-5 sm:p-6 space-y-6">
+                    <Card className="relative overflow-hidden border border-[#353534] rounded-[12px] bg-[#0e0e0e]/90 backdrop-blur-md shadow-lg p-4 sm:p-6 space-y-5">
                       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#353534] pb-4">
                         <div>
                           <span className="text-[10px] uppercase font-bold text-[#DC143C] tracking-widest flex items-center gap-1.5 font-mono">
                             Finalized Outing Plan
                           </span>
-                          <h2 className="text-xl font-bold text-white mt-1 tracking-tight">{winner.name}</h2>
+                          <h2 className="text-lg sm:text-xl font-bold text-white mt-1 tracking-tight">{winner.name}</h2>
                           <p className="text-xs text-neutral-400 mt-1 font-sans leading-relaxed">
-                            {buildPlainOutingSummary(winner, [...(winner.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder))}
+                            {buildPlainOutingSummary(winner, winnerSlots)}
                           </p>
                         </div>
 
@@ -980,57 +965,22 @@ export default function GroupDetailsPage() {
                       </div>
 
                       <FinalizedItineraryMapPanel
-                        slots={winner.slots ?? []}
+                        slots={winnerSlots}
                         meetupZone={winner.meetupZone || winner.name}
                       />
 
                       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        {/* Left: Final Itinerary slots flow */}
-                        <div className="lg:col-span-2 space-y-4">
+                        <div className="lg:col-span-2 space-y-3">
                           <h3 className="text-[10px] font-bold uppercase tracking-widest text-[#DC143C] flex items-center gap-1.5 font-mono">
-                            <MapPin className="h-3.5 w-3.5" /> Meetup Area: {winner.meetupZone}
+                            <MapPin className="h-3.5 w-3.5" /> Journey Flow: {winner.meetupZone}
                           </h3>
-
-                          <div className="flex flex-col items-stretch justify-start py-1 space-y-3">
-                            {[...(winner.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder).map((slot: any, sIdx: number, allSlots: any[]) => (
-                              <React.Fragment key={sIdx}>
-                                <div className="flex items-start gap-4 p-4 bg-[#171616] border border-[#353534] rounded-[8px]">
-                                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-900 text-white text-xs font-mono font-bold border border-stone-700 shrink-0">
-                                    {slot.slotOrder}
-                                  </span>
-                                  <div className="space-y-1.5 flex-1 min-w-0">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <a
-                                        href={buildPlaceGoogleUrl(slot, winner.meetupZone)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-sm font-bold text-white hover:text-[#DC143C] underline-offset-4 hover:underline inline-flex items-center gap-1.5"
-                                      >
-                                        <span>{slot.name}</span>
-                                        <ExternalLink className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
-                                      </a>
-                                      <span className="text-[11px] font-mono text-neutral-300">
-                                        {getSlotTimeRange(slot.arrivalTime, slot.durationMinutes)}
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] text-neutral-400 font-mono">
-                                      {slot.category} · ~₹{slot.estimatedCostPerHead}/person
-                                    </p>
-                                    {slot.note && (
-                                      <p className="text-xs text-neutral-300 font-sans leading-relaxed">
-                                        {slot.note}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                                {sIdx < (allSlots.length - 1) && (
-                                  <div className="pl-4 text-[11px] font-mono text-neutral-400">
-                                    Next stop travel: ~{slot.travelToNextMinutes || 15} mins
-                                  </div>
-                                )}
-                              </React.Fragment>
-                            ))}
-                          </div>
+                          <ItineraryJourneyTimeline
+                            plan={winner}
+                            slots={winnerSlots}
+                            members={members}
+                            locations={locations}
+                            currentUserId={currentUser?.id}
+                          />
                         </div>
 
                         {/* Right: Summary details */}
@@ -1148,7 +1098,7 @@ export default function GroupDetailsPage() {
                               backgroundPosition: 'center 20%',
                               backgroundRepeat: 'no-repeat',
                             }}
-                            className="w-full max-w-[440px] mx-auto min-h-[540px] bg-[#0e0e0e] border border-[#353534] rounded-[12px] p-5 shadow-lg flex flex-col justify-between gap-4 transition-all select-none relative overflow-hidden text-left"
+                            className="w-full max-w-[440px] mx-auto min-h-[430px] bg-[#0e0e0e] border border-[#353534] rounded-[12px] p-4 shadow-lg flex flex-col justify-between gap-3 transition-all select-none relative overflow-hidden text-left"
                           >
                             {/* Top header & thumbnail */}
                             <div className="space-y-3">
@@ -1336,157 +1286,6 @@ export default function GroupDetailsPage() {
                       Next
                     </Button>
                   </div>
-
-                  {expandedPlanId && (
-                    (() => {
-                      const activePlan = plans.find((p: any) => p.id === expandedPlanId);
-                      if (!activePlan) return null;
-                      const detailSlots = [...(activePlan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder);
-                      return (
-                        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-                          <div className="bg-[#0e0e0e] border border-[#353534] rounded-lg max-w-xl w-full max-h-[90vh] p-6 relative flex flex-col gap-5 text-white shadow-2xl">
-
-                            {/* Header */}
-                            <div className="flex items-center justify-between border-b border-[#353534]/50 pb-3 shrink-0">
-                              <div>
-                                <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#DC143C]">{activePlan.meetupZone}</p>
-                                <h3 className="mt-1 text-base font-sans font-bold text-white">{activePlan.name}</h3>
-                                <p className="mt-1 text-xs text-neutral-400 font-sans">{buildPlainOutingSummary(activePlan, detailSlots)}</p>
-                              </div>
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                onClick={() => setExpandedPlanId(null)}
-                                className="h-8 w-8 rounded-[6px] border border-[#353534] bg-[#111] text-white hover:bg-[#1c1b1b] cursor-pointer shrink-0"
-                              >
-                                <X className="h-4 w-4" />
-                                <span className="sr-only">Close itinerary details</span>
-                              </Button>
-                            </div>
-
-                            {/* Body content */}
-                            <div className="space-y-5 overflow-y-auto pr-1 flex-1">
-                              <div className="grid grid-cols-3 gap-2 text-[10px] font-mono text-neutral-400">
-                                <div className="rounded-[6px] border border-[#353534] bg-[#131313]/95 p-3">
-                                  <span className="block text-[8px] uppercase tracking-widest text-neutral-500">Cost / head</span>
-                                  <strong className="mt-1 block text-sm text-white">₹{activePlan.totalEstimatedCostPerHead}</strong>
-                                </div>
-                                <div className="rounded-[6px] border border-[#353534] bg-[#131313]/95 p-3">
-                                  <span className="block text-[8px] uppercase tracking-widest text-neutral-500">Avg commute</span>
-                                  <strong className="mt-1 block text-sm text-white">{activePlan.avgTotalTime || activePlan.avgCabTime} mins</strong>
-                                </div>
-                                <div className="rounded-[6px] border border-[#353534] bg-[#131313]/95 p-3">
-                                  <span className="block text-[8px] uppercase tracking-widest text-neutral-500">Stops</span>
-                                  <strong className="mt-1 block text-sm text-white">{detailSlots.length}</strong>
-                                </div>
-                              </div>
-
-                              <FinalizedItineraryMapPanel
-                                slots={detailSlots}
-                                meetupZone={activePlan.meetupZone || activePlan.name}
-                              />
-
-                              <div className="relative ml-3 border-l border-dashed border-[#DC143C]/35 pl-6 space-y-4">
-                                {detailSlots.map((slot: any, sIdx: number) => (
-                                  <div key={slot.id || sIdx} className="relative pb-5 last:pb-0">
-                                    <span className="absolute -left-[37px] top-0 flex h-6 w-6 items-center justify-center rounded-full border border-[#DC143C] bg-black text-[#DC143C] text-[11px] font-mono font-bold">
-                                      {sIdx + 1}
-                                    </span>
-                                    <div className="rounded-[8px] border border-[#353534] bg-black/45 p-4 flex justify-between gap-4 items-start">
-                                      <div className="space-y-1.5 flex-1 min-w-0">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                          <span className="bg-stone-800 text-neutral-200 border border-stone-700 text-[10px] font-mono font-bold px-2 py-0.5 rounded-[4px] shrink-0">
-                                            {getSlotTimeRange(slot.arrivalTime, slot.durationMinutes)}
-                                          </span>
-                                          <a
-                                            href={buildPlaceGoogleUrl(slot, activePlan.meetupZone)}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-sm font-sans font-bold text-white hover:text-[#DC143C] underline-offset-2 hover:underline inline-flex items-center gap-1"
-                                          >
-                                            <span>{slot.name}</span>
-                                            <ExternalLink className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
-                                          </a>
-                                        </div>
-                                        <p className="text-[10px] font-mono text-neutral-400">
-                                          {slot.category} · ~₹{slot.estimatedCostPerHead}/head
-                                        </p>
-                                        {slot.note && (
-                                          <p className="text-xs text-neutral-300 leading-normal font-sans">
-                                            {slot.note}
-                                          </p>
-                                        )}
-                                        <div>
-                                          <a
-                                            href={buildPlaceGoogleUrl(slot, activePlan.meetupZone)}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-[11px] font-mono text-[#DC143C] hover:underline inline-flex items-center gap-1"
-                                          >
-                                            Open on Google Maps <ExternalLink className="h-3 w-3" />
-                                          </a>
-                                        </div>
-                                      </div>
-
-                                      <div className="shrink-0 w-[84px] h-[56px] relative rounded-[4px] overflow-hidden border border-[#353534] bg-neutral-900 self-start mt-0.5">
-                                        <img
-                                          src={getSlotImageUrl(slot)}
-                                          alt={slot.name}
-                                          loading="lazy"
-                                          decoding="async"
-                                          width={84}
-                                          height={56}
-                                          className="w-full h-full object-cover"
-                                          onError={(e) => {
-                                            (e.target as HTMLImageElement).src = getFallbackImageUrl(slot.category);
-                                          }}
-                                        />
-                                      </div>
-                                    </div>
-                                    {sIdx < detailSlots.length - 1 && (
-                                      <div className="py-2 text-[10px] font-mono text-neutral-400 pl-4 border-l border-dashed border-[#DC143C]/20 -ml-6 my-1">
-                                        Next stop travel: ~{slot.travelToNextMinutes || 15} mins
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-
-                              <div className="rounded-[8px] border border-[#353534] bg-[#131313]/95 p-4 space-y-3">
-                                <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-neutral-300">Travel Estimates</p>
-                                <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-[11px] font-mono text-neutral-400">
-                                  <div>Avg Total Commute: <span className="text-white font-bold">~{activePlan.avgTotalTime || activePlan.avgCabTime} mins</span></div>
-                                  <div>Commute Spread: <span className="text-white font-bold">{activePlan.shortestTravelTime ?? 0}–{activePlan.longestTravelTime ?? 0} mins</span></div>
-                                  <div>Avg Auto/Cab: <span className="text-white font-bold">~{activePlan.avgCabTime}m (₹{activePlan.avgCabCost})</span></div>
-                                  <div>Avg Train: <span className="text-white font-bold">~{activePlan.avgTrainTime}m (₹{activePlan.avgTrainCost})</span></div>
-                                </div>
-                                {Array.isArray(activePlan.memberTravelMetrics) && activePlan.memberTravelMetrics.length > 0 && (
-                                  <div className="pt-2.5 border-t border-[#353534] space-y-1.5">
-                                    <p className="text-[9.5px] font-mono font-bold uppercase tracking-wider text-neutral-400">Per-Member Breakdown</p>
-                                    {activePlan.memberTravelMetrics.map((mt: any, mIdx: number) => {
-                                      const memberObj = members.find((m: any) => m.userId === mt.userId);
-                                      return (
-                                        <div key={mt.id || mIdx} className="flex items-center justify-between gap-2 text-[11px] font-mono text-neutral-300">
-                                          <span className="truncate text-white font-semibold">{memberObj?.name || 'Member'}</span>
-                                          <span className="shrink-0">
-                                            {mt.trainTime > 0 ? `Train ${mt.trainTime}m · ` : ''}
-                                            {mt.cabTime > 0 || mt.autoTime > 0 ? `Auto ${mt.cabTime || mt.autoTime}m · ` : ''}
-                                            {mt.walkTime > 0 ? `Walk ${mt.walkTime}m · ` : ''}
-                                            <strong className="text-white">{mt.totalTime}m</strong> (₹{mt.totalCost})
-                                          </span>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()
-                  )}
                 </div>
 
                 {/* 2. Desktop Bento View (hidden md:grid) */}
@@ -1785,6 +1584,66 @@ export default function GroupDetailsPage() {
                   Close Voting & Declare Winner
                 </Button>
               </div>
+            )}
+
+            {expandedPlanId && (
+              (() => {
+                const activePlan = plans.find((p: any) => p.id === expandedPlanId);
+                if (!activePlan) return null;
+                const detailSlots = [...(activePlan.slots ?? [])].sort((a: any, b: any) => a.slotOrder - b.slotOrder);
+                return (
+                  <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+                    <div className="bg-[#0e0e0e] border border-[#353534] rounded-lg max-w-xl w-full max-h-[90vh] p-4 sm:p-6 relative flex flex-col gap-4 text-white shadow-2xl">
+                      <div className="flex items-start justify-between gap-3 border-b border-[#353534]/60 pb-3 shrink-0">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#DC143C]">{activePlan.meetupZone}</p>
+                          <h3 className="mt-0.5 text-sm sm:text-base font-sans font-bold text-white truncate">{activePlan.name}</h3>
+                        </div>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => setExpandedPlanId(null)}
+                          className="h-8 w-8 rounded-[6px] border border-[#353534] bg-[#111] text-white hover:bg-[#1c1b1b] cursor-pointer shrink-0"
+                        >
+                          <X className="h-4 w-4" />
+                          <span className="sr-only">Close itinerary details</span>
+                        </Button>
+                      </div>
+
+                      <div className="space-y-4 overflow-y-auto pr-1 flex-1">
+                        <div className="grid grid-cols-3 gap-2 text-[10px] font-mono text-neutral-400 text-center">
+                          <div className="rounded-[6px] border border-[#353534] bg-[#131313]/95 p-2.5">
+                            <span className="block text-[8px] uppercase tracking-widest text-neutral-500">Cost / head</span>
+                            <strong className="mt-0.5 block text-sm text-white">₹{activePlan.totalEstimatedCostPerHead}</strong>
+                          </div>
+                          <div className="rounded-[6px] border border-[#353534] bg-[#131313]/95 p-2.5">
+                            <span className="block text-[8px] uppercase tracking-widest text-neutral-500">Avg commute</span>
+                            <strong className="mt-0.5 block text-sm text-white">{activePlan.avgTotalTime || activePlan.avgCabTime}m</strong>
+                          </div>
+                          <div className="rounded-[6px] border border-[#353534] bg-[#131313]/95 p-2.5">
+                            <span className="block text-[8px] uppercase tracking-widest text-neutral-500">Stops</span>
+                            <strong className="mt-0.5 block text-sm text-white">{detailSlots.length}</strong>
+                          </div>
+                        </div>
+
+                        <ItineraryJourneyTimeline
+                          plan={activePlan}
+                          slots={detailSlots}
+                          members={members}
+                          locations={locations}
+                          currentUserId={currentUser?.id}
+                        />
+
+                        <FinalizedItineraryMapPanel
+                          slots={detailSlots}
+                          meetupZone={activePlan.meetupZone || activePlan.name}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
             )}
           </div>
         )}

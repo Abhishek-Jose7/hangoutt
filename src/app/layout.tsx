@@ -1,9 +1,10 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Cinzel, Playfair_Display, Space_Grotesk, Instrument_Serif, JetBrains_Mono } from 'next/font/google';
 import { ClerkProvider } from '@clerk/nextjs';
 import { Analytics } from '@vercel/analytics/next';
 import { SpeedInsights } from '@vercel/speed-insights/next';
 import { Toaster } from '@/components/ui/sonner';
+import { PwaRegister } from '@/components/PwaRegister';
 import './globals.css';
 
 export const maxDuration = 60;
@@ -43,6 +44,25 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: 'Hangout — Outing Planning Platform',
   description: 'Coordinate locations, budgets, and activities, and let AI generate your group outing itineraries.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Hangout',
+  },
+  icons: {
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/icons/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#0a0a0c',
+  width: 'device-width',
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -58,6 +78,7 @@ export default function RootLayout({
       >
         <body className="min-h-full flex flex-col bg-background text-foreground font-sans overflow-x-clip">
           {children}
+          <PwaRegister />
           <Toaster theme="dark" richColors position="bottom-right" />
           <Analytics />
           <SpeedInsights />

@@ -71,7 +71,7 @@ export function buildMultiStopDirectionsUrl(slots: any[], areaName: string): str
       : `${s?.venueName || s?.name || ''}, ${areaName}, Mumbai`
   );
   if (slots.length === 1) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formatPoint(slots[0]))}`;
+    return `https://www.google.com/search?q=${encodeURIComponent(`${slots[0]?.venueName || slots[0]?.name || ''}, ${areaName}, Mumbai`)}`;
   }
   const origin = formatPoint(slots[0]);
   const destination = formatPoint(slots[slots.length - 1]);
@@ -364,15 +364,15 @@ export default function ChosenRouteView({
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-4 border-t border-white/5 pt-2 text-[11px]">
                       <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${slot.venueName || slot.name}, ${slot.address || areaName}, Mumbai`)}`}
+                        href={buildPlaceGoogleUrl(slot, plan?.meetupZone || areaName)}
                         target="_blank"
                         rel="noreferrer"
                         onClick={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1 font-semibold text-[#ff6b7e] hover:underline"
                       >
-                        <MapPin size={12} /> Open stop in Maps
+                        <ExternalLink size={12} /> Google Search
                       </a>
-                      {slot.link && (
+                      {slot.link && !slot.link.includes('google.com/maps') && (
                         <a
                           href={slot.link}
                           target="_blank"

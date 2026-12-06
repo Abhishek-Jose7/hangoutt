@@ -245,17 +245,17 @@ export async function getAdminPlacesPaginated(
     const orderSql =
       sort === 'rating'
         ? (sortOrder === 'asc'
-            ? sql`CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating ASC, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`
-            : sql`CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating DESC, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`)
+          ? sql`CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating ASC, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`
+          : sql`CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating DESC, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`)
         : sort === 'reviews'
-        ? (sortOrder === 'asc'
+          ? (sortOrder === 'asc'
             ? sql`CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count ASC, p.name COLLATE NOCASE ASC`
             : sql`CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count DESC, p.name COLLATE NOCASE ASC`)
-        : sort === 'overall'
-        ? (sortOrder === 'asc' ? sql`COALESCE(s.overall, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(s.overall, 0) DESC, p.name COLLATE NOCASE ASC`)
-        : sort === 'mandatoryCost'
-        ? (sortOrder === 'asc' ? sql`COALESCE(c.mandatory_cost, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(c.mandatory_cost, 0) DESC, p.name COLLATE NOCASE ASC`)
-        : (sortOrder === 'desc' ? sql`p.name COLLATE NOCASE DESC` : sql`p.name COLLATE NOCASE ASC`);
+          : sort === 'overall'
+            ? (sortOrder === 'asc' ? sql`COALESCE(s.overall, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(s.overall, 0) DESC, p.name COLLATE NOCASE ASC`)
+            : sort === 'mandatoryCost'
+              ? (sortOrder === 'asc' ? sql`COALESCE(c.mandatory_cost, 0) ASC, p.name COLLATE NOCASE ASC` : sql`COALESCE(c.mandatory_cost, 0) DESC, p.name COLLATE NOCASE ASC`)
+              : (sortOrder === 'desc' ? sql`p.name COLLATE NOCASE DESC` : sql`p.name COLLATE NOCASE ASC`);
 
     const countRows = await db.all(sql`SELECT COUNT(*) AS total FROM places p ${whereClause}`);
     const total = Number((countRows as any[])[0]?.total ?? 0);
@@ -358,20 +358,24 @@ export async function curatePlaceAction(
       }
     }
 
-    // Also update local SQLite
-    const { db } = await import('@/lib/db/client');
-    const { places } = await import('@/lib/db/schema');
-    const { eq } = await import('drizzle-orm');
+    // Also mirror to local SQLite when writable (best-effort in D1 mode)
+    try {
+      const { db } = await import('@/lib/db/client');
+      const { places } = await import('@/lib/db/schema');
+      const { eq } = await import('drizzle-orm');
 
-    await db
-      .update(places)
-      .set({
-        isFeatured: isFeaturedVal,
-        isHidden: isHiddenVal,
-        boostFactor: boostFactorVal,
-        updatedAt: new Date().toISOString()
-      })
-      .where(eq(places.id, placeId));
+      await db
+        .update(places)
+        .set({
+          isFeatured: isFeaturedVal,
+          isHidden: isHiddenVal,
+          boostFactor: boostFactorVal,
+          updatedAt: new Date().toISOString()
+        })
+        .where(eq(places.id, placeId));
+    } catch (localErr) {
+      if (!isHangoutApiConfigured()) throw localErr;
+    }
 
     clearAdminPlacesCache();
     return apiResponse.success(undefined);
@@ -391,7 +395,7 @@ export async function addPlaceAction(data: any): ActionResponse<string> {
     const lng = Number(data.lng || 0);
     const { isWithinMumbaiRegion } = await import('@/lib/maps/geocoding');
     if (!isWithinMumbaiRegion(lat, lng)) {
-      throw new Error('Coordinates must fall within Mumbai, Navi Mumbai, or Thane.');
+      throw new Error('Coordinates must fall within the Mumbai Metropolitan Region (MMR).');
     }
     const rating = Number(data.rating || 0);
     const reviewCount = Number(data.reviewCount || 0);
@@ -453,63 +457,67 @@ export async function addPlaceAction(data: any): ActionResponse<string> {
       }
     }
 
-    // 2. Local SQLite write
-    const { db } = await import('@/lib/db/client');
-    const { places, placeCategories, placeCosts, placeScores } = await import('@/lib/db/schema');
+    // 2. Local SQLite write (best-effort mirror in D1 mode)
+    try {
+      const { db } = await import('@/lib/db/client');
+      const { places, placeCategories, placeCosts, placeScores } = await import('@/lib/db/schema');
 
-    await db.insert(places).values({
-      id: placeId,
-      name,
-      address,
-      lat,
-      lng,
-      rating,
-      reviewCount,
-      sourceName: 'MANUAL',
-      sourcePlaceId: placeId,
-      lastVerified: now,
-      verifiedAt: now,
-      isFeatured: isFeaturedVal,
-      isHidden: isHiddenVal,
-      boostFactor: boostFactorVal,
-      createdAt: now,
-      updatedAt: now
-    });
+      await db.insert(places).values({
+        id: placeId,
+        name,
+        address,
+        lat,
+        lng,
+        rating,
+        reviewCount,
+        sourceName: 'MANUAL',
+        sourcePlaceId: placeId,
+        lastVerified: now,
+        verifiedAt: now,
+        isFeatured: isFeaturedVal,
+        isHidden: isHiddenVal,
+        boostFactor: boostFactorVal,
+        createdAt: now,
+        updatedAt: now
+      });
 
-    await db.insert(placeCosts).values({
-      placeId,
-      mandatoryCost,
-      optionalCostMin,
-      optionalCostMax
-    });
+      await db.insert(placeCosts).values({
+        placeId,
+        mandatoryCost,
+        optionalCostMin,
+        optionalCostMax
+      });
 
-    await db.insert(placeScores).values({
-      placeId,
-      popularity,
-      budgetFriendliness,
-      conversation,
-      groupSuitability,
-      dateSuitability,
-      friendsSuitability,
-      familySuitability,
-      weatherSuitability,
-      uniqueness,
-      experienceScore,
-      overall
-    });
+      await db.insert(placeScores).values({
+        placeId,
+        popularity,
+        budgetFriendliness,
+        conversation,
+        groupSuitability,
+        dateSuitability,
+        friendsSuitability,
+        familySuitability,
+        weatherSuitability,
+        uniqueness,
+        experienceScore,
+        overall
+      });
 
-    const categories = Array.isArray(data.categories)
-      ? data.categories
-      : (typeof data.categories === 'string' ? data.categories.split(',').map((c: string) => c.trim()) : []);
+      const categories = Array.isArray(data.categories)
+        ? data.categories
+        : (typeof data.categories === 'string' ? data.categories.split(',').map((c: string) => c.trim()) : []);
 
-    for (const cat of categories) {
-      if (cat) {
-        await db.insert(placeCategories).values({
-          id: randomUUID(),
-          placeId,
-          category: cat.toUpperCase()
-        });
+      for (const cat of categories) {
+        if (cat) {
+          await db.insert(placeCategories).values({
+            id: randomUUID(),
+            placeId,
+            category: cat.toUpperCase()
+          });
+        }
       }
+    } catch (localErr) {
+      if (!isHangoutApiConfigured()) throw localErr;
     }
 
     clearAdminPlacesCache();
@@ -529,7 +537,7 @@ export async function updatePlaceAction(placeId: string, data: any): ActionRespo
     if (lat !== undefined && lng !== undefined) {
       const { isWithinMumbaiRegion } = await import('@/lib/maps/geocoding');
       if (!isWithinMumbaiRegion(lat, lng)) {
-        throw new Error('Coordinates must fall within Mumbai, Navi Mumbai, or Thane.');
+        throw new Error('Coordinates must fall within the Mumbai Metropolitan Region (MMR).');
       }
     }
     const rating = data.rating !== undefined ? Number(data.rating) : undefined;
@@ -591,68 +599,68 @@ export async function updatePlaceAction(placeId: string, data: any): ActionRespo
       }
     }
 
-    // 2. Local SQLite write
-    const { db } = await import('@/lib/db/client');
-    const { places, placeCategories, placeCosts, placeScores } = await import('@/lib/db/schema');
-    const { eq } = await import('drizzle-orm');
+    // 2. Local SQLite write (best-effort mirror in D1 mode)
+    try {
+      const { db } = await import('@/lib/db/client');
+      const { places, placeCategories, placeCosts, placeScores } = await import('@/lib/db/schema');
+      const { eq } = await import('drizzle-orm');
 
-    // Update places
-    const placesSet: any = { updatedAt: now };
-    if (name !== undefined) placesSet.name = name;
-    if (address !== undefined) placesSet.address = address;
-    if (lat !== undefined) placesSet.lat = lat;
-    if (lng !== undefined) placesSet.lng = lng;
-    if (rating !== undefined) placesSet.rating = rating;
-    if (reviewCount !== undefined) placesSet.reviewCount = reviewCount;
-    if (isFeaturedVal !== undefined) placesSet.isFeatured = isFeaturedVal;
-    if (isHiddenVal !== undefined) placesSet.isHidden = isHiddenVal;
-    if (boostFactorVal !== undefined) placesSet.boostFactor = boostFactorVal;
+      const placesSet: any = { updatedAt: now };
+      if (name !== undefined) placesSet.name = name;
+      if (address !== undefined) placesSet.address = address;
+      if (lat !== undefined) placesSet.lat = lat;
+      if (lng !== undefined) placesSet.lng = lng;
+      if (rating !== undefined) placesSet.rating = rating;
+      if (reviewCount !== undefined) placesSet.reviewCount = reviewCount;
+      if (isFeaturedVal !== undefined) placesSet.isFeatured = isFeaturedVal;
+      if (isHiddenVal !== undefined) placesSet.isHidden = isHiddenVal;
+      if (boostFactorVal !== undefined) placesSet.boostFactor = boostFactorVal;
 
-    await db.update(places).set(placesSet).where(eq(places.id, placeId));
+      await db.update(places).set(placesSet).where(eq(places.id, placeId));
 
-    // Update costs
-    const costsSet: any = {};
-    if (mandatoryCost !== undefined) costsSet.mandatoryCost = mandatoryCost;
-    if (optionalCostMin !== undefined) costsSet.optionalCostMin = optionalCostMin;
-    if (optionalCostMax !== undefined) costsSet.optionalCostMax = optionalCostMax;
-    if (Object.keys(costsSet).length > 0) {
-      await db.update(placeCosts).set(costsSet).where(eq(placeCosts.placeId, placeId));
-    }
+      const costsSet: any = {};
+      if (mandatoryCost !== undefined) costsSet.mandatoryCost = mandatoryCost;
+      if (optionalCostMin !== undefined) costsSet.optionalCostMin = optionalCostMin;
+      if (optionalCostMax !== undefined) costsSet.optionalCostMax = optionalCostMax;
+      if (Object.keys(costsSet).length > 0) {
+        await db.update(placeCosts).set(costsSet).where(eq(placeCosts.placeId, placeId));
+      }
 
-    // Update scores
-    const scoresSet: any = {};
-    if (popularity !== undefined) scoresSet.popularity = popularity;
-    if (budgetFriendliness !== undefined) scoresSet.budgetFriendliness = budgetFriendliness;
-    if (conversation !== undefined) scoresSet.conversation = conversation;
-    if (groupSuitability !== undefined) scoresSet.groupSuitability = groupSuitability;
-    if (dateSuitability !== undefined) scoresSet.dateSuitability = dateSuitability;
-    if (friendsSuitability !== undefined) scoresSet.friendsSuitability = friendsSuitability;
-    if (familySuitability !== undefined) scoresSet.familySuitability = familySuitability;
-    if (weatherSuitability !== undefined) scoresSet.weatherSuitability = weatherSuitability;
-    if (uniqueness !== undefined) scoresSet.uniqueness = uniqueness;
-    if (experienceScore !== undefined) scoresSet.experienceScore = experienceScore;
-    if (overall !== undefined) scoresSet.overall = overall;
-    if (Object.keys(scoresSet).length > 0) {
-      await db.update(placeScores).set(scoresSet).where(eq(placeScores.placeId, placeId));
-    }
+      const scoresSet: any = {};
+      if (popularity !== undefined) scoresSet.popularity = popularity;
+      if (budgetFriendliness !== undefined) scoresSet.budgetFriendliness = budgetFriendliness;
+      if (conversation !== undefined) scoresSet.conversation = conversation;
+      if (groupSuitability !== undefined) scoresSet.groupSuitability = groupSuitability;
+      if (dateSuitability !== undefined) scoresSet.dateSuitability = dateSuitability;
+      if (friendsSuitability !== undefined) scoresSet.friendsSuitability = friendsSuitability;
+      if (familySuitability !== undefined) scoresSet.familySuitability = familySuitability;
+      if (weatherSuitability !== undefined) scoresSet.weatherSuitability = weatherSuitability;
+      if (uniqueness !== undefined) scoresSet.uniqueness = uniqueness;
+      if (experienceScore !== undefined) scoresSet.experienceScore = experienceScore;
+      if (overall !== undefined) scoresSet.overall = overall;
+      if (Object.keys(scoresSet).length > 0) {
+        await db.update(placeScores).set(scoresSet).where(eq(placeScores.placeId, placeId));
+      }
 
-    // Update categories
-    if (data.categories !== undefined) {
-      await db.delete(placeCategories).where(eq(placeCategories.placeId, placeId));
-      const categories = Array.isArray(data.categories)
-        ? data.categories
-        : (typeof data.categories === 'string' ? data.categories.split(',').map((c: string) => c.trim()) : []);
+      if (data.categories !== undefined) {
+        await db.delete(placeCategories).where(eq(placeCategories.placeId, placeId));
+        const categories = Array.isArray(data.categories)
+          ? data.categories
+          : (typeof data.categories === 'string' ? data.categories.split(',').map((c: string) => c.trim()) : []);
 
-      const { randomUUID } = await import('crypto');
-      for (const cat of categories) {
-        if (cat) {
-          await db.insert(placeCategories).values({
-            id: randomUUID(),
-            placeId,
-            category: cat.toUpperCase()
-          });
+        const { randomUUID } = await import('crypto');
+        for (const cat of categories) {
+          if (cat) {
+            await db.insert(placeCategories).values({
+              id: randomUUID(),
+              placeId,
+              category: cat.toUpperCase()
+            });
+          }
         }
       }
+    } catch (localErr) {
+      if (!isHangoutApiConfigured()) throw localErr;
     }
 
     clearAdminPlacesCache();
@@ -676,19 +684,71 @@ export async function deletePlaceAction(placeId: string): ActionResponse<void> {
       }
     }
 
-    // 2. Local SQLite write
-    const { db } = await import('@/lib/db/client');
-    const { places, placeCategories, placeCosts, placeScores, rankingMetrics } = await import('@/lib/db/schema');
-    const { eq } = await import('drizzle-orm');
+    // 2. Local SQLite write (best-effort mirror in D1 mode)
+    try {
+      const { db } = await import('@/lib/db/client');
+      const { places, placeCategories, placeCosts, placeScores, rankingMetrics } = await import('@/lib/db/schema');
+      const { eq } = await import('drizzle-orm');
 
-    await db.delete(placeCategories).where(eq(placeCategories.placeId, placeId));
-    await db.delete(placeCosts).where(eq(placeCosts.placeId, placeId));
-    await db.delete(placeScores).where(eq(placeScores.placeId, placeId));
-    await db.delete(rankingMetrics).where(eq(rankingMetrics.placeId, placeId));
-    await db.delete(places).where(eq(places.id, placeId));
+      await db.delete(placeCategories).where(eq(placeCategories.placeId, placeId));
+      await db.delete(placeCosts).where(eq(placeCosts.placeId, placeId));
+      await db.delete(placeScores).where(eq(placeScores.placeId, placeId));
+      await db.delete(rankingMetrics).where(eq(rankingMetrics.placeId, placeId));
+      await db.delete(places).where(eq(places.id, placeId));
+    } catch (localErr) {
+      if (!isHangoutApiConfigured()) throw localErr;
+    }
 
     clearAdminPlacesCache();
     return apiResponse.success(undefined);
+  } catch (err) {
+    return apiResponse.error(err);
+  }
+}
+
+export interface BatchPlaceOperation {
+  placeId: string;
+  action: 'curate' | 'delete';
+  isFeatured?: number;
+  isHidden?: number;
+  boostFactor?: number;
+}
+
+export async function batchAdminPlacesAction(
+  operations: BatchPlaceOperation[]
+): ActionResponse<{ applied: number; failed: number }> {
+  try {
+    await checkAdminAuth();
+    if (!Array.isArray(operations) || operations.length === 0) {
+      return apiResponse.success({ applied: 0, failed: 0 });
+    }
+
+    let applied = 0;
+    let failed = 0;
+    const CHUNK_SIZE = 6;
+    for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+      const chunk = operations.slice(i, i + CHUNK_SIZE);
+      const results = await Promise.all(
+        chunk.map(async (op) => {
+          if (op.action === 'delete') {
+            return deletePlaceAction(op.placeId);
+          }
+          return curatePlaceAction(
+            op.placeId,
+            op.isFeatured ?? 0,
+            op.isHidden ?? 0,
+            op.boostFactor ?? 1.0
+          );
+        })
+      );
+      for (const r of results) {
+        if (r.success) applied++;
+        else failed++;
+      }
+    }
+
+    clearAdminPlacesCache();
+    return apiResponse.success({ applied, failed });
   } catch (err) {
     return apiResponse.error(err);
   }

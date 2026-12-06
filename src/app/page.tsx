@@ -162,8 +162,8 @@ function InteractiveMidpointConsole() {
             Centroid Transit Sync
           </h3>
           <p className="font-sans font-light text-neutral-400 text-sm leading-relaxed max-w-xl">
-            Stop defaulting to one friend&apos;s neighborhood. Select sample start pins across Mumbai,
-            Navi Mumbai, or Thane to balance rail and road commute spread.
+            Stop defaulting to one friend&apos;s neighborhood. Select sample start pins across the
+            Mumbai Metropolitan Region — Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar &amp; Panvel — to balance rail and road commute spread.
           </p>
         </div>
 
@@ -261,7 +261,7 @@ const PROTOCOL_STEPS = [
     phase: 'SETUP',
     title: 'Create Group',
     summary: 'Open a group workspace in 30 seconds.',
-    desc: 'Pick outing date, vibe tags, and activity focus tuned for Mumbai, Navi Mumbai, and Thane.',
+    desc: 'Pick outing date, vibe tags, and activity focus tuned across Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar & Panvel.',
     metric: 'WORKSPACE // < 30 SEC',
   },
   {
@@ -1082,7 +1082,7 @@ export default function HomePage() {
                 </h2>
                 <p className="font-sans font-light text-neutral-400 text-sm sm:text-base leading-relaxed">
                   Same spatial clarity inside your group plans: balanced midpoints, private budget
-                  ceilings, and verified places across Mumbai, Navi Mumbai, and Thane.
+                  ceilings, and verified places across Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar &amp; Panvel.
                 </p>
               </div>
 
@@ -1090,7 +1090,7 @@ export default function HomePage() {
               <div className="self-start lg:self-end bg-stone-950/75 backdrop-blur-md border border-stone-850 rounded-[12px] px-5 py-3.5 flex items-center gap-5 font-mono text-[9.5px] uppercase tracking-widest">
                 <div>
                   <div className="text-neutral-500 text-[8px]">COVERAGE</div>
-                  <div className="text-white font-bold mt-0.5">MMR TRI-ZONE</div>
+                  <div className="text-white font-bold mt-0.5">FULL MMR RAIL BELT</div>
                 </div>
                 <div className="w-[1px] h-7 bg-stone-800" />
                 <div>
@@ -1276,7 +1276,7 @@ export default function HomePage() {
                     <div className="flex items-center gap-2.5">
                       <span className="w-2 h-2 rounded-full bg-[#00E5A0] animate-pulse shadow-[0_0_8px_#00E5A0]" />
                       <span className="font-mono text-[10px] font-bold uppercase tracking-[0.28em] text-[#00E5A0]">
-                        READY FOR DISPATCH // MUMBAI · NAVI MUMBAI · THANE
+                        READY FOR DISPATCH // FULL MMR — MUMBAI · NAVI MUMBAI · THANE · KALYAN · VASAI-VIRAR
                       </span>
                     </div>
 
@@ -1289,7 +1289,7 @@ export default function HomePage() {
 
                     <p className="font-sans font-light text-sm sm:text-base text-neutral-400 leading-relaxed max-w-xl">
                       Invite your group, keep commutes and budgets private, and lock a balanced
-                      itinerary across Mumbai&apos;s best spots in minutes.
+                      itinerary across MMR&apos;s best spots in minutes.
                     </p>
                   </div>
 
@@ -1339,7 +1339,7 @@ export default function HomePage() {
                   </span>
                 </span>
                 <p className="text-neutral-500 text-[10px] tracking-wider max-w-sm leading-relaxed">
-                  SPATIAL GROUP PLANNING ENGINE // BUILT FOR MUMBAI, NAVI MUMBAI, AND THANE.
+                  SPATIAL GROUP PLANNING ENGINE // BUILT FOR THE FULL MUMBAI METROPOLITAN REGION (MMR).
                 </p>
               </div>
 
@@ -1380,7 +1380,7 @@ export default function HomePage() {
                 </h4>
                 <ul className="space-y-2.5 text-[10px]">
                   <li className="text-neutral-400 uppercase tracking-wider">
-                    Mumbai · Navi Mumbai · Thane
+                    Mumbai · Navi Mumbai · Thane · Kalyan-Dombivli · Vasai-Virar · Panvel
                   </li>
                   <li className="text-neutral-600 font-sans">
                     © {new Date().getFullYear()} Hangoutt. All rights reserved.

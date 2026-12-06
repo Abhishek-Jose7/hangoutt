@@ -1,5 +1,5 @@
 import 'server-only';
-import { getNearestStation } from '../maps/geocoding';
+import { getNearestStation, geocodeAddress } from '../maps/geocoding';
 import { groupRepository } from '../repositories/group.repository';
 import { memberRepository } from '../repositories/member.repository';
 import { budgetRepository } from '../repositories/budget.repository';
@@ -16,7 +16,6 @@ import {
   isMumbaiCrossCorridor as isCrossCorridorZone,
   estimateMumbaiCorridorTravel,
 } from '../algorithms/zoneSelection';
-import { getDirectionsForLegs } from '../maps/directions';
 import { db, safeTransaction } from '../db/client';
 import { isHangoutApiConfigured, hangoutApi } from '../cloudflare/hangoutApi';
 import { users, groups, plans, planSlots, memberTravelMetrics, zones, places, placeCategories, placeCosts, placeScores, experiences, zoneFallbacks, rankingMetrics, featuredExperiences, discoveryQueue, apiBudget } from '../db/schema';
@@ -197,7 +196,7 @@ interface PlaceCandidate {
 }
 
 export function validateCoordinates(lat: number, lng: number): boolean {
-  return lat >= 18.8 && lat <= 19.5 && lng >= 72.6 && lng <= 73.3;
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 18.7 && lat <= 19.65 && lng >= 72.6 && lng <= 73.4;
 }
 
 const PLANNER_REQUIRED_CATEGORIES: VenueCategory[] = [
@@ -402,7 +401,7 @@ const WEAK_OR_NON_HANGOUT_PATTERNS = [
   'cricket ground', 'mandir', 'temple', 'masjid', 'church', 'vihar',
   'holiday', 'holidays', 'travel', 'travels', 'tour', 'tours', 'frame',
   'frames', 'branding', 'conclave', 'dynamic positioning', 'training centre',
-  'training center', 'guest house', 'resturant service', 'hotel ', 'max',
+  'training center', 'guest house', 'resturant service', 'hotel ', ' max ',
   'wholesale', 'exhibition centre'
 ];
 
@@ -450,6 +449,8 @@ const EXTRA_WEAK_NAME_PATTERNS = [
   'kandoi', 'stadium', 'multipurpose indoor', 'purandare',
   ' rajiv gandhi ', 'convention centre', 'convention center',
   'dadoji konddev', 'boutique hotel',
+  'online bakery', 'cake delivery', 'wallpaper', 'wallpapers', ' llp',
+  'mehndi', 'mehandi', 'fabrication', 'glass', 'hardware', 'aluminium', 'art guild',
 ];
 
 // Names that are so generic they must ALWAYS clear a stronger bar (highly
@@ -533,7 +534,8 @@ export function isHangoutWorthyCandidate(candidate: { name: string; category: st
   if (hasAnyPattern(nameLower, GENERIC_ACTIVITY_LABEL_PATTERNS)) return false;
 
   // Hard reject: weak name patterns unless a strong signal is in the NAME.
-  if (hasAnyPattern(normalized, WEAK_OR_NON_HANGOUT_PATTERNS) && !strongInName) return false;
+  // Check nameLower (not full address) so good venues inside CHS/Tower/Residency buildings pass.
+  if (hasAnyPattern(nameLower, WEAK_OR_NON_HANGOUT_PATTERNS) && !strongInName) return false;
 
   // Hard reject: the additional weak markers we picked up from the eval.
   if (hasAnyPattern(nameLower, EXTRA_WEAK_NAME_PATTERNS)) return false;
@@ -2342,7 +2344,7 @@ async function buildFallbackItineraryData(
       optionalCostMin,
       optionalCostMax,
       imageUrl: isDisallowedItineraryImage(place.imageUrl) ? getFallbackImageUrl(place.category, place.name) : place.imageUrl,
-      link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name + ' ' + place.address)}`,
+      link: `https://www.google.com/search?q=${encodeURIComponent(`${place.name} ${place.address || activeZoneObj.name || ''} Mumbai`.trim())}`,
       note: getSlotDescription(place.name, place.category, activeZoneObj.name, arrivalTime),
       lat: place.lat,
       lng: place.lng,
@@ -3194,7 +3196,11 @@ const ADJACENT_ZONES: Record<string, string[]> = {
   'Malad': ['Goregaon', 'Kandivali'],
   'Kandivali': ['Malad', 'Borivali'],
   'Borivali': ['Kandivali', 'Dahisar'],
-  'Dahisar': ['Borivali'],
+  'Dahisar': ['Borivali', 'Mira Road'],
+  'Mira Road': ['Dahisar', 'Bhayandar'],
+  'Bhayandar': ['Mira Road', 'Vasai'],
+  'Vasai': ['Bhayandar', 'Virar'],
+  'Virar': ['Vasai'],
   'Kurla': ['BKC', 'Chunabhatti', 'Chembur', 'Ghatkopar', 'Sion'],
   'Chunabhatti': ['Kurla', 'Chembur', 'Sion', 'BKC'],
   'Chembur': ['Kurla', 'Chunabhatti', 'Ghatkopar', 'Mankhurd'],
@@ -3203,8 +3209,13 @@ const ADJACENT_ZONES: Record<string, string[]> = {
   'Powai': ['Vikhroli', 'Andheri', 'Bhandup'],
   'Bhandup': ['Vikhroli', 'Powai', 'Mulund'],
   'Mulund': ['Bhandup', 'Thane'],
-  'Thane': ['Mulund'],
-  'Dombivli': [],
+  'Thane': ['Mulund', 'Bhiwandi', 'Dombivli'],
+  'Bhiwandi': ['Thane', 'Kalyan'],
+  'Dombivli': ['Thane', 'Kalyan'],
+  'Kalyan': ['Dombivli', 'Ulhasnagar', 'Bhiwandi'],
+  'Ulhasnagar': ['Kalyan', 'Ambernath'],
+  'Ambernath': ['Ulhasnagar', 'Badlapur'],
+  'Badlapur': ['Ambernath'],
   'Mankhurd': ['Chembur', 'Vashi'],
   'Vashi': ['Mankhurd', 'Sanpada', 'Airoli'],
   'Sanpada': ['Vashi', 'Nerul'],
@@ -3696,7 +3707,9 @@ function clusterAndPickRepresentatives(
   candidates: any[],
   count = 2,
   seed?: number,
-  requiredVenueId?: string
+  requiredVenueId?: string,
+  previousZones?: Set<string>,
+  previouslyUsedVenueIds?: Set<string>
 ): any[] {
   if (candidates.length === 0) return [];
 
@@ -3741,6 +3754,11 @@ function clusterAndPickRepresentatives(
   const usedVenueIds = new Set<string>();
   const usedBrands = new Set<string>();
   const usedTiers = new Set<string>();
+  const usedZoneCounts = new Map<string, number>();
+  const usedStopCounts = new Map<number, number>();
+
+  const getPlanZoneKey = (plan: any) =>
+    String(plan?.meetupZone ?? plan?.zone ?? plan?.name ?? '').trim().toLowerCase();
 
   const recordPicked = (plan: any) => {
     picked.push(plan);
@@ -3748,11 +3766,26 @@ function clusterAndPickRepresentatives(
     ids.forEach((id) => usedVenueIds.add(id));
     brands.forEach((b) => usedBrands.add(b));
     if (plan?.budgetTier) usedTiers.add(String(plan.budgetTier));
+    const zoneKey = getPlanZoneKey(plan);
+    if (zoneKey) usedZoneCounts.set(zoneKey, (usedZoneCounts.get(zoneKey) ?? 0) + 1);
+    const stopCount = Array.isArray(plan?.slots) ? plan.slots.length : 0;
+    if (stopCount > 0) usedStopCounts.set(stopCount, (usedStopCounts.get(stopCount) ?? 0) + 1);
   };
 
-  const startClusterIdx = seed !== undefined && clusterGroups.length > 0
-    ? Math.abs(seed) % Math.min(3, clusterGroups.length)
-    : 0;
+  let startClusterIdx = 0;
+  if (seed !== undefined && clusterGroups.length > 0) {
+    const freshClusterIndices: number[] = [];
+    for (let idx = 0; idx < clusterGroups.length; idx++) {
+      const rep = clusterGroups[idx]?.[0];
+      const zKey = getPlanZoneKey(rep);
+      if (!previousZones || !previousZones.has(zKey)) {
+        freshClusterIndices.push(idx);
+      }
+    }
+    const pool = freshClusterIndices.length > 0 ? freshClusterIndices : clusterGroups.map((_, i) => i);
+    const rotPool = pool.slice(0, Math.min(4, pool.length));
+    startClusterIdx = rotPool[Math.abs(seed) % rotPool.length];
+  }
   if (clusterGroups[startClusterIdx]?.[0]) {
     recordPicked(clusterGroups[startClusterIdx][0]);
   }
@@ -3765,15 +3798,28 @@ function clusterAndPickRepresentatives(
 
     for (let gIdx = 0; gIdx < remainingGroups.length; gIdx++) {
       const group = remainingGroups[gIdx];
-      const inspectLimit = Math.min(6, group.length);
+      const inspectLimit = Math.min(8, group.length);
       for (let mIdx = 0; mIdx < inspectLimit; mIdx++) {
         const cand = group[mIdx];
         const minDist = Math.min(...picked.map((p) => experienceDistance(cand, p)));
         const { sharedVenues, sharedBrands } = countShared(cand, usedVenueIds, usedBrands);
         const tier = cand?.budgetTier ? String(cand.budgetTier) : '';
         const tierBonus = tier ? (usedTiers.has(tier) ? -0.55 : 0.45) : 0;
+        const zoneKey = getPlanZoneKey(cand);
+        const zoneRepeatCount = zoneKey ? (usedZoneCounts.get(zoneKey) ?? 0) : 0;
+        const zonePenalty = zoneRepeatCount * 4.5;
+        const candStopCount = Array.isArray(cand?.slots) ? cand.slots.length : 0;
+        const stopDiversityBonus = candStopCount > 0 ? ((usedStopCounts.get(candStopCount) ?? 0) === 0 ? 0.55 : -0.18) : 0;
+        let regenPenalty = 0;
+        if (seed !== undefined) {
+          if (zoneKey && previousZones?.has(zoneKey)) regenPenalty += 2.2;
+          if (previouslyUsedVenueIds && previouslyUsedVenueIds.size > 0) {
+            const { sharedVenues: prevShared } = countShared(cand, previouslyUsedVenueIds, new Set());
+            regenPenalty += prevShared * 2.8;
+          }
+        }
         const overlapPenalty = sharedVenues * 2.5 + sharedBrands * 1.4;
-        const composite = minDist + 0.15 * (cand.planLevelScore ?? 0) + tierBonus - overlapPenalty;
+        const composite = minDist + 0.15 * (cand.planLevelScore ?? 0) + tierBonus + stopDiversityBonus - overlapPenalty - zonePenalty - regenPenalty;
         if (composite > bestComposite) {
           bestComposite = composite;
           bestGroupIdx = gIdx;
@@ -3789,6 +3835,18 @@ function clusterAndPickRepresentatives(
   if (picked.length < count) {
     const pickedSet = new Set(picked);
     const pool = [...candidates].sort((a, b) => (b.planLevelScore ?? 0) - (a.planLevelScore ?? 0));
+    for (const c of pool) {
+      if (picked.length >= count) break;
+      if (pickedSet.has(c)) continue;
+      const { sharedVenues, sharedBrands } = countShared(c, usedVenueIds, usedBrands);
+      const tierOk = !c.budgetTier || !usedTiers.has(String(c.budgetTier));
+      const zoneKey = getPlanZoneKey(c);
+      const zoneOk = !zoneKey || (usedZoneCounts.get(zoneKey) ?? 0) === 0;
+      if (sharedVenues === 0 && sharedBrands === 0 && tierOk && zoneOk) {
+        recordPicked(c);
+        pickedSet.add(c);
+      }
+    }
     for (const c of pool) {
       if (picked.length >= count) break;
       if (pickedSet.has(c)) continue;
@@ -3952,6 +4010,10 @@ const ZONE_TRANSIT: Record<string, ZoneTransit> = {
   Kandivali: { lines: ['WESTERN'], stationWalkMeters: 350, busTrunkRoutes: 3 },
   Borivali: { lines: ['WESTERN'], stationWalkMeters: 300, busTrunkRoutes: 4 },
   Dahisar: { lines: ['WESTERN'], stationWalkMeters: 400, busTrunkRoutes: 2 },
+  'Mira Road': { lines: ['WESTERN'], stationWalkMeters: 350, busTrunkRoutes: 3 },
+  Bhayandar: { lines: ['WESTERN'], stationWalkMeters: 350, busTrunkRoutes: 2 },
+  Vasai: { lines: ['WESTERN'], stationWalkMeters: 400, busTrunkRoutes: 3 },
+  Virar: { lines: ['WESTERN'], stationWalkMeters: 400, busTrunkRoutes: 2 },
   // Eastern Suburbs
   Kurla: { lines: ['CENTRAL', 'HARBOUR'], stationWalkMeters: 200, busTrunkRoutes: 5 },
   Chunabhatti: { lines: ['HARBOUR'], stationWalkMeters: 350, busTrunkRoutes: 1 },
@@ -3962,7 +4024,12 @@ const ZONE_TRANSIT: Record<string, ZoneTransit> = {
   Bhandup: { lines: ['CENTRAL'], stationWalkMeters: 400, busTrunkRoutes: 2 },
   Mulund: { lines: ['CENTRAL'], stationWalkMeters: 350, busTrunkRoutes: 3 },
   Thane: { lines: ['CENTRAL', 'TRANS_HARBOUR'], stationWalkMeters: 250, busTrunkRoutes: 5 },
+  Bhiwandi: { lines: [], stationWalkMeters: 1500, busTrunkRoutes: 3 },
   Dombivli: { lines: ['CENTRAL'], stationWalkMeters: 300, busTrunkRoutes: 2 },
+  Kalyan: { lines: ['CENTRAL'], stationWalkMeters: 250, busTrunkRoutes: 4 },
+  Ulhasnagar: { lines: ['CENTRAL'], stationWalkMeters: 350, busTrunkRoutes: 2 },
+  Ambernath: { lines: ['CENTRAL'], stationWalkMeters: 400, busTrunkRoutes: 2 },
+  Badlapur: { lines: ['CENTRAL'], stationWalkMeters: 400, busTrunkRoutes: 2 },
   // Harbour / Navi Mumbai
   Mankhurd: { lines: ['HARBOUR'], stationWalkMeters: 400, busTrunkRoutes: 2 },
   Vashi: { lines: ['HARBOUR', 'TRANS_HARBOUR'], stationWalkMeters: 300, busTrunkRoutes: 4 },
@@ -4013,9 +4080,9 @@ export async function executePlanningEngineForEval(
   presentLocations: any[], preferredCategories: string[], vibes: string[],
   historyEntries: any[], lowestBudget: number, options: string[] = [],
   planningArea?: PlanningArea, requiredVenueId?: string, seed?: number,
-  previouslyUsedVenueIds?: Set<string>
+  previouslyUsedVenueIds?: Set<string>, previousZones?: Set<string>
 ): Promise<any[]> {
-  return executePlanningEngine(groupData, presentMembers, budgetSummary, presentLocations, preferredCategories, vibes, historyEntries, lowestBudget, options, planningArea, requiredVenueId, seed, previouslyUsedVenueIds);
+  return executePlanningEngine(groupData, presentMembers, budgetSummary, presentLocations, preferredCategories, vibes, historyEntries, lowestBudget, options, planningArea, requiredVenueId, seed, previouslyUsedVenueIds, previousZones);
 }
 
 /**
@@ -4040,7 +4107,8 @@ async function executePlanningEngine(
   planningArea?: PlanningArea,
   requiredVenueId?: string,
   seed?: number,
-  previouslyUsedVenueIds?: Set<string>
+  previouslyUsedVenueIds?: Set<string>,
+  previousZones?: Set<string>
 ): Promise<any[]> {
   groupData = {
     ...groupData,
@@ -4084,35 +4152,37 @@ async function executePlanningEngine(
       const spread = spreadsByZone.get(z.name) ?? 0;
       return maxT <= Math.max(28, minMaxMemberTime * 1.25) && (memberCoords.length < 2 || spread <= Math.max(20, minMaxMemberTime * 0.55));
     });
-    const workingZones = fairPool.length >= 4 ? [...fairPool] : [...allCandidateZones.slice(0, 8)];
+    const workingZones = fairPool.length >= 4 ? [...fairPool] : [...allCandidateZones.slice(0, 6)];
 
     // Deterministic/regenerable jitter weighted AFTER unshuffled fairness rank
-    const jitterScale = seed !== undefined ? 4.5 : 1.5;
+    const jitterScale = seed !== undefined ? 6.5 : 1.5;
     const zoneRank = new Map<string, number>();
     workingZones.forEach((z, fairIdx) => {
-      const fairnessBonus = Math.max(0, workingZones.length - fairIdx) * 1.45;
+      const fairnessBonus = Math.max(0, workingZones.length - fairIdx) * 1.35;
       const connectivity = computeTransitConnectivity(z.name);
+      const prevPenalty = seed !== undefined && previousZones?.has(z.name.toLowerCase()) ? -5.0 : 0;
       const jitter = Math.random() * jitterScale;
-      zoneRank.set(z.name, fairnessBonus + connectivity + jitter);
+      zoneRank.set(z.name, fairnessBonus + connectivity + prevPenalty + jitter);
     });
-  workingZones.sort((a, b) => (zoneRank.get(b.name) ?? 0) - (zoneRank.get(a.name) ?? 0));
+    workingZones.sort((a, b) => (zoneRank.get(b.name) ?? 0) - (zoneRank.get(a.name) ?? 0));
 
-    const minSpacings = [4.0, 3.5, 3.0, 2.5];
+    const targetZoneCount = Math.min(6, workingZones.length);
+    const minSpacings = [1.8, 1.3, 0.8, 0.4];
     for (const spacing of minSpacings) {
       candidateZones = [];
       for (const zone of workingZones) {
-        if (candidateZones.length >= 4) break;
+        if (candidateZones.length >= targetZoneCount) break;
         const tooClose = candidateZones.some(cz => getHaversineDistance({ lat: cz.lat, lng: cz.lng }, { lat: zone.lat, lng: zone.lng }) < spacing);
         if (!tooClose) {
           candidateZones.push(zone);
         }
       }
-      if (candidateZones.length >= 4) break;
+      if (candidateZones.length >= targetZoneCount) break;
     }
 
-    if (candidateZones.length < 4) {
+    if (candidateZones.length < targetZoneCount) {
       candidateZones.length = 0;
-      candidateZones.push(...workingZones.slice(0, 4));
+      candidateZones.push(...workingZones.slice(0, targetZoneCount));
     }
   } // end multi-zone selection (skipped when planningArea is set)
 
@@ -4330,6 +4400,14 @@ async function executePlanningEngine(
         return;
       }
 
+      if (
+        String(groupData?.groupType ?? '').toUpperCase() !== 'FAMILY' &&
+        /kids\s*(activity|play|art)|soft\s*play|play\s*'n'\s*learn|kidzzo|kidsart/i.test(String(p.name ?? ''))
+      ) {
+        logRejection(p.name, 'Kids play venue excluded for non-family group');
+        return;
+      }
+
       const isRequired = Boolean(requiredVenueId && p.id === requiredVenueId);
       if (!isRequired && !isHangoutWorthyCandidate({
         name: p.name,
@@ -4381,7 +4459,8 @@ async function executePlanningEngine(
       } else {
         isStrictlyInZone = venueZone === zone.name;
         const adj = ADJACENT_ZONES[zone.name] || [];
-        isAdjacentZone = adj.includes(venueZone);
+        const distFromZoneKm = getHaversineDistance({ lat: p.lat, lng: p.lng }, { lat: zone.lat, lng: zone.lng });
+        isAdjacentZone = adj.includes(venueZone) && distFromZoneKm <= 4.2;
       }
 
       if (!isStrictlyInZone && !isAdjacentZone) {
@@ -4829,17 +4908,22 @@ async function executePlanningEngine(
     // "avoid local optima via clustering" pattern.
     // Round-robin interleave budget tiers so all 4 tiers (TRAVEL_FRIENDLY, BUDGET_FRIENDLY,
     // BALANCED, EXPERIENCE_FIRST) get fair venue coverage before exhaustion.
-    const CANDIDATE_TARGET = 40;
+    const CANDIDATE_TARGET = 48;
     const combos: Array<{ templateIdx: number; zoneIdx: number; tierIdx: number }> = [];
     for (let t = 0; t < pickedTemplates.length; t++) {
       for (let b = 0; b < tiers.length; b++) {
         for (let z = 0; z < shuffledZones.length; z++) {
-          combos.push({ templateIdx: (t + b) % pickedTemplates.length, zoneIdx: z, tierIdx: b });
+          combos.push({
+            templateIdx: (t + b + z) % pickedTemplates.length,
+            zoneIdx: z,
+            tierIdx: (b + z) % tiers.length,
+          });
         }
       }
     }
-    for (let start = 0; start < combos.length; start += tiers.length) {
-      const end = Math.min(combos.length, start + tiers.length);
+    const zoneBlock = Math.max(1, shuffledZones.length);
+    for (let start = 0; start < combos.length; start += zoneBlock) {
+      const end = Math.min(combos.length, start + zoneBlock);
       for (let idx = end - 1; idx > start; idx--) {
         const j = start + Math.floor(Math.random() * (idx - start + 1));
         [combos[idx], combos[j]] = [combos[j], combos[idx]];
@@ -4972,6 +5056,15 @@ async function executePlanningEngine(
         const userPrefSet = new Set(
           (preferredCategories || []).map(c => c.toUpperCase())
         );
+        const prevStop = plannedPlaces.length > 0 ? plannedPlaces[plannedPlaces.length - 1] : null;
+        const proxAdj = (place: PlaceCandidate) => {
+          if (!prevStop || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return 0;
+          const d = getHaversineDistance({ lat: prevStop.lat, lng: prevStop.lng }, { lat: place.lat, lng: place.lng });
+          if (d <= 1.8) return 0.22;
+          if (d <= 3.2) return 0.08;
+          if (d > 5.0) return -0.28;
+          return -0.04;
+        };
         const rankByUnusedCat = (arr: PlaceCandidate[]) => [...arr].sort((a, b) => {
           const ap = userPrefSet.has(a.category.toUpperCase()) ? 0 : 1;
           const bp = userPrefSet.has(b.category.toUpperCase()) ? 0 : 1;
@@ -4985,7 +5078,9 @@ async function executePlanningEngine(
           const au = selectedPlanCats.has(a.category.toUpperCase()) ? 1 : 0;
           const bu = selectedPlanCats.has(b.category.toUpperCase()) ? 1 : 0;
           if (au !== bu) return au - bu;
-          return (b.score ?? 0) - (a.score ?? 0);
+          const qualA = (a.score ?? 0) + Math.min(0.25, Math.log10(1 + (a.reviewCount ?? 0)) * ((a.rating ?? 4.0) / 25)) + proxAdj(a);
+          const qualB = (b.score ?? 0) + Math.min(0.25, Math.log10(1 + (b.reviewCount ?? 0)) * ((b.rating ?? 4.0) / 25)) + proxAdj(b);
+          return qualB - qualA;
         });
 
         // 1. Try to find a match of the preferred categories under budget constraint
@@ -5071,12 +5166,23 @@ async function executePlanningEngine(
         return selected;
       };
 
-      // Variable stop count: archetypes with slotCount === 2 (WORK_TEAM_
-      // ACTIVITY, WORK_MORNING_MEETUP, NIGHTLIFE-lite) produce 2-stop plans.
-      // Everything else stays 3-stop for now.
+      // Intelligent dynamic stop count (2, 3, or 4 places) driven by start time,
+      // archetype fit, tier pacing, and venue availability so cards vary naturally.
       const activeArchKey = getActiveArchetypeMeta(templateIdx)?.key ?? null;
       const activeArch = activeArchKey ? ARCHETYPE_BY_KEY[activeArchKey] : undefined;
-      let isTwoSlots = activeArch?.slotCount === 2;
+      const startMinutes = parseClockMinutes(groupData.outingTime || '17:30') ?? 17 * 60 + 30;
+      const lateEveningStart = startMinutes >= 20 * 60 + 30;
+      const earlyDayStart = startMinutes < 15 * 60 + 30;
+      const stopSchedule = lateEveningStart
+        ? [2, 3, 2, 3]
+        : earlyDayStart
+          ? [3, 4, 3, 2]
+          : [3, 4, 2, 3];
+      let desiredStops = stopSchedule[(i + tierIdx + (seed !== undefined ? Math.abs(seed) : 0)) % stopSchedule.length];
+      if (budgetTier === 'TRAVEL_FRIENDLY' && desiredStops === 4) desiredStops = 3;
+      if (budgetTier === 'EXPERIENCE_FIRST' && desiredStops === 2 && !lateEveningStart) desiredStops = 3;
+      if (activeArch?.slotCount === 2 && i % 3 === 0) desiredStops = 2;
+
       let remainingBudget = zoneData.zoneLowestBudget;
 
       const slot1Place = selectPlaceForSlot(slot1Cats, slot1IsActivity, remainingBudget);
@@ -5100,51 +5206,65 @@ async function executePlanningEngine(
       remainingBudget -= (getMandatoryCost(slot2Place) + getOptionalCostMin(slot2Place));
 
       let slot3Place: PlaceCandidate | null = null;
-      if (!isTwoSlots) {
+      if (desiredStops >= 3) {
         slot3Place = selectPlaceForSlot(slot3Cats, slot3IsActivity, remainingBudget);
         if (!slot3Place) {
-          isTwoSlots = true;
-        } else {
+          slot3Place = selectPlaceForSlot(
+            ['DESSERT', 'CAFE', 'PARK', 'MALL', 'ARCADE'].filter(cat => !selectedPlanCats.has(cat)),
+            false,
+            remainingBudget
+          );
+        }
+        if (slot3Place) {
           plannedPlaces.push(slot3Place);
           selectedPlanCats.add(slot3Place.category.toUpperCase());
           selectedPlanBrands.add(venueBrandKey(slot3Place.name, slot3Place.address));
           candidatesPool = candidatesPool.filter(c =>
             c.id !== slot3Place!.id && !selectedPlanBrands.has(venueBrandKey(c.name, c.address))
           );
+          remainingBudget -= (getMandatoryCost(slot3Place) + getOptionalCostMin(slot3Place));
+        }
+      }
+
+      if (desiredStops >= 4 && plannedPlaces.length === 3 && remainingBudget >= 80) {
+        const nextArrMins = parseClockMinutes(projectedArrivalTime()) ?? 21 * 60;
+        if (nextArrMins < 21 * 60 + 45) {
+          const finisherCats = ['DESSERT', 'CAFE', 'PARK', 'ART_GALLERY', 'MALL', 'ARCADE']
+            .filter(cat => !selectedPlanCats.has(cat));
+          const slot4Place = finisherCats.length > 0
+            ? selectPlaceForSlot(finisherCats, false, remainingBudget)
+            : null;
+          if (slot4Place) {
+            const distFromS3 = getHaversineDistance(
+              { lat: plannedPlaces[2].lat, lng: plannedPlaces[2].lng },
+              { lat: slot4Place.lat, lng: slot4Place.lng }
+            );
+            if (distFromS3 <= 3.2) {
+              plannedPlaces.push(slot4Place);
+              selectedPlanCats.add(slot4Place.category.toUpperCase());
+              selectedPlanBrands.add(venueBrandKey(slot4Place.name, slot4Place.address));
+              candidatesPool = candidatesPool.filter(c =>
+                c.id !== slot4Place.id && !selectedPlanBrands.has(venueBrandKey(c.name, c.address))
+              );
+            }
+          }
         }
       }
 
       // Quick Plan required venue: a candidate plan is INVALID unless the
       // mandatory venue appears in it. Enforced at generation time.
       if (requiredVenueId) {
-        const planVenueIds = [slot1Place.id, slot2Place.id, ...(slot3Place ? [slot3Place.id] : [])];
+        const planVenueIds = plannedPlaces.map(p => p.id);
         if (!planVenueIds.includes(requiredVenueId)) {
           logRejection(`plan#${planIndex}`, `Missing required venue ${requiredVenueId}`);
           continue;
         }
       }
 
-      const m1 = getMandatoryCost(slot1Place);
-      const m2 = getMandatoryCost(slot2Place);
-      const m3 = isTwoSlots ? 0 : getMandatoryCost(slot3Place!);
-      const totalMandatorySlotsCost = m1 + m2 + m3;
-
-      const opt1 = getOptionalCostMin(slot1Place);
-      const opt2 = getOptionalCostMin(slot2Place);
-      const opt3 = isTwoSlots ? 0 : getOptionalCostMin(slot3Place!);
-      const totalEstimatedSlotsCost = totalMandatorySlotsCost + opt1 + opt2 + opt3;
-
-      // Budget checks are handled progressively during slot selection; we allow the plan.
-
+      const selectedPlaces = [...plannedPlaces];
       if (!allowSharedVenues) {
-        usedPlaceIds.add(slot1Place.id);
-        usedPlaceIds.add(slot2Place.id);
-        if (!isTwoSlots && slot3Place) {
-          usedPlaceIds.add(slot3Place.id);
-        }
+        selectedPlaces.forEach(p => usedPlaceIds.add(p.id));
       }
-
-      const selectedPlaces = isTwoSlots ? [slot1Place, slot2Place] : [slot1Place, slot2Place, slot3Place!];
 
       const slotsPromises = selectedPlaces.map(async (place, slotIdx) => {
         let finalImg = place.imageUrl || null;
@@ -5155,7 +5275,7 @@ async function executePlanningEngine(
           finalImg = getFallbackImageUrl(place.category, place.name);
         }
         if (!finalLink) {
-          finalLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name + ' ' + place.address)}`;
+          finalLink = `https://www.google.com/search?q=${encodeURIComponent(`${place.name} ${place.address || zoneObj.name || ''} Mumbai`.trim())}`;
         }
 
 
@@ -5348,6 +5468,8 @@ async function executePlanningEngine(
           groupId: groupData.id,
           planIndex,
           name: planName,
+          meetupZone: zoneObj.name,
+          zone: zoneObj.name,
           tagline,
           budgetTier,
           totalEstimatedCostPerHead: totalMandatoryCost + slotsOptionalMin,
@@ -5434,7 +5556,14 @@ async function executePlanningEngine(
 
   // Cluster valid candidates and pick up to 4 distinct representatives directly.
   const representativeCount = 4;
-  const finalPlans = clusterAndPickRepresentatives(validCandidates, representativeCount, seed, requiredVenueId);
+  const finalPlans = clusterAndPickRepresentatives(
+    validCandidates,
+    representativeCount,
+    seed,
+    requiredVenueId,
+    previousZones,
+    previouslyUsedVenueIds
+  );
 
   // Assign honest, non-duplicate tier badges matched to each surviving plan's actual profile.
   if (finalPlans.length >= 2) {
@@ -5476,64 +5605,6 @@ async function executePlanningEngine(
       it.budgetTier
     );
   });
-
-  // Enrich consecutive intra-zone legs for surviving plans via Ola Maps (graceful Mumbai fallback).
-  try {
-    const legSpecs: Array<{ planIdx: number; slotIdx: number; from: { lat: number; lng: number }; to: { lat: number; lng: number }; outingTime?: string }> = [];
-    finalPlans.forEach((plan: any, pIdx: number) => {
-      const slots = (plan.slots || []).slice().sort((a: any, b: any) => (a.order ?? a.slotOrder ?? 0) - (b.order ?? b.slotOrder ?? 0));
-      for (let sIdx = 0; sIdx < slots.length - 1; sIdx++) {
-        const cur = slots[sIdx];
-        const nxt = slots[sIdx + 1];
-        if (Number.isFinite(cur?.lat) && Number.isFinite(cur?.lng) && Number.isFinite(nxt?.lat) && Number.isFinite(nxt?.lng)) {
-          legSpecs.push({
-            planIdx: pIdx,
-            slotIdx: sIdx,
-            from: { lat: cur.lat, lng: cur.lng },
-            to: { lat: nxt.lat, lng: nxt.lng },
-            outingTime: cur.arrivalTime || groupData?.outingTime,
-          });
-        }
-      }
-    });
-    if (legSpecs.length > 0) {
-      const dirs = await getDirectionsForLegs(
-        legSpecs.map((spec) => ({
-          from: spec.from,
-          to: spec.to,
-          outingTime: spec.outingTime,
-          headcount: presentMembers.length,
-        }))
-      );
-      legSpecs.forEach((spec, i) => {
-        const dir = dirs[i];
-        const plan = finalPlans[spec.planIdx];
-        const slots = plan?.slots || [];
-        const cur = slots[spec.slotIdx];
-        const nxt = slots[spec.slotIdx + 1];
-        if (cur && dir) {
-          cur.travelToNextMinutes = dir.durationMinutes;
-          cur.travelToNextDistanceKm = dir.distanceKm;
-          cur.travelToNextCost = dir.estimatedCostPerHead;
-          cur.travelToNextMode = dir.mode;
-          cur.travelToNextRouteSummary = dir.routeSummary;
-          if (nxt && cur.arrivalTime) {
-            nxt.arrivalTime = addMinutesToTimeString(cur.arrivalTime, (cur.durationMinutes || 60) + dir.durationMinutes);
-            nxt.mealType = getMealTypeForSlot(nxt.category, nxt.arrivalTime);
-          }
-        }
-      });
-      finalPlans.forEach((plan: any) => {
-        const slots = plan?.slots || [];
-        plan.totalDurationMinutes = slots.reduce(
-          (sum: number, s: any, sIdx: number) => sum + Number(s?.durationMinutes ?? 0) + (sIdx < slots.length - 1 ? Number(s?.travelToNextMinutes ?? 0) : 0),
-          0
-        );
-      });
-    }
-  } catch (dirErr: any) {
-    console.warn('[PLANNER] Ola inter-stop enrichment skipped:', dirErr?.message ?? dirErr);
-  }
 
   console.log(`[PLANNER] candidates ${draftItineraries.length} → valid ${validCandidates.length} → clustered → returning ${finalPlans.length}`,
     finalPlans.map(p => ({
@@ -5967,10 +6038,27 @@ export const plannerService = {
         }
       }
 
+      // Self-heal stale Dadar fallback coordinates stored in older lobby rows.
+      for (const loc of presentLocations) {
+        const isStaleDadar =
+          Math.abs(Number(loc.lat) - 19.0178) < 0.0005 &&
+          Math.abs(Number(loc.lng) - 72.8478) < 0.0005 &&
+          loc.locationName &&
+          !/dadar/i.test(String(loc.locationName));
+        if (isStaleDadar) {
+          try {
+            const fixed = await geocodeAddress(String(loc.locationName));
+            console.warn(`[PLANNER] Self-healed stale Dadar coords for "${loc.locationName}" -> (${fixed.lat}, ${fixed.lng})`);
+            loc.lat = fixed.lat;
+            loc.lng = fixed.lng;
+          } catch { }
+        }
+      }
+
       // Reject invalid coordinates instead of snapping
       for (const loc of presentLocations) {
         if (!validateCoordinates(loc.lat, loc.lng)) {
-          throw new ValidationError(`Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai, Navi Mumbai, and Thane region. Please re-enter a valid location.`);
+          throw new ValidationError(`Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai Metropolitan Region (MMR). Please re-enter a valid location.`);
         }
       }
 
@@ -6029,11 +6117,14 @@ export const plannerService = {
       const lowestBudget = minBudget;
 
       const previouslyUsedVenueIds = new Set<string>();
+      const previousZones = new Set<string>();
       if (seed !== undefined) {
         try {
           const existingPlansRes = await hangoutApi<any>(`/groups/${groupId}/plans?clerkId=${encodeURIComponent(detailsData?.currentUser?.clerkId || authContext?.clerkId || '')}`);
           if (existingPlansRes?.success && Array.isArray(existingPlansRes.data)) {
             for (const ep of existingPlansRes.data) {
+              const pz = ep?.meetupZone ?? ep?.zone ?? ep?.name;
+              if (pz) previousZones.add(String(pz).trim().toLowerCase());
               for (const s of ep?.slots || []) {
                 const vid = s?.venueId ?? s?.experienceId;
                 if (vid) previouslyUsedVenueIds.add(String(vid));
@@ -6058,7 +6149,8 @@ export const plannerService = {
           undefined,
           undefined,
           seed,
-          previouslyUsedVenueIds
+          previouslyUsedVenueIds,
+          previousZones
         );
       } catch (engineErr) {
         console.error('[PLANNER] executePlanningEngine failed, falling back to hardcoded plans:', engineErr);
@@ -6326,10 +6418,27 @@ export const plannerService = {
       }
     }
 
+    // Self-heal stale Dadar fallback coordinates stored in older local lobby rows.
+    for (const loc of presentLocations) {
+      const isStaleDadar =
+        Math.abs(Number(loc.lat) - 19.0178) < 0.0005 &&
+        Math.abs(Number(loc.lng) - 72.8478) < 0.0005 &&
+        loc.locationName &&
+        !/dadar/i.test(String(loc.locationName));
+      if (isStaleDadar) {
+        try {
+          const fixed = await geocodeAddress(String(loc.locationName));
+          console.warn(`[PLANNER-LOCAL] Self-healed stale Dadar coords for "${loc.locationName}" -> (${fixed.lat}, ${fixed.lng})`);
+          loc.lat = fixed.lat;
+          loc.lng = fixed.lng;
+        } catch { }
+      }
+    }
+
     // Reject invalid coordinates instead of snapping
     for (const loc of presentLocations) {
       if (!validateCoordinates(loc.lat, loc.lng)) {
-        throw new ValidationError(`Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai, Navi Mumbai, and Thane region. Please re-enter a valid location.`);
+        throw new ValidationError(`Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai Metropolitan Region (MMR). Please re-enter a valid location.`);
       }
     }
 
@@ -6410,10 +6519,13 @@ export const plannerService = {
       const lowestBudget = presentBudgetSummary.min;
 
       const previouslyUsedVenueIds = new Set<string>();
+      const previousZones = new Set<string>();
       if (seed !== undefined) {
         try {
           const existingPlans = await planRepository.getPlansForGroup(groupId);
           for (const ep of existingPlans || []) {
+            const pz = (ep as any)?.meetupZone ?? (ep as any)?.zone ?? (ep as any)?.name;
+            if (pz) previousZones.add(String(pz).trim().toLowerCase());
             for (const s of (ep as any)?.slots || []) {
               const vid = s?.venueId ?? s?.experienceId;
               if (vid) previouslyUsedVenueIds.add(String(vid));
@@ -6437,7 +6549,8 @@ export const plannerService = {
           undefined,
           undefined,
           seed,
-          previouslyUsedVenueIds
+          previouslyUsedVenueIds,
+          previousZones
         );
       } catch (engineErr) {
         console.error('[PLANNER-LOCAL] executePlanningEngine failed, falling back to hardcoded plans:', engineErr);

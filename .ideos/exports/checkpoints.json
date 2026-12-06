@@ -696,6 +696,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-06T12:09:32.665Z"
+    },
+    {
+      "id": "064636f9-b748-42d9-bca0-51d68cd4da05",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "script",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"drizzle/migrations/0037_backfill_sourced_reviews.sql\",\"local.db\",\"src/actions/admin.ts\",\"src/actions/locations.ts\",\"src/actions/planner.ts\",\"src/actions/quickPlan.ts\",\"src/app/(app)/admin/places/page.tsx\",\"src/app/(app)/groups/[id]/page.tsx\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-06T17:52:43.106Z"
     }
   ]
 }

@@ -32,9 +32,9 @@ export const locationService = {
       throw new ValidationError('Could not resolve coordinates for the provided location.');
     }
 
-    const isWithinBounds = resolvedLat >= 18.8 && resolvedLat <= 19.5 && resolvedLng >= 72.6 && resolvedLng <= 73.3;
+    const isWithinBounds = resolvedLat >= 18.70 && resolvedLat <= 19.65 && resolvedLng >= 72.60 && resolvedLng <= 73.40;
     if (!isWithinBounds) {
-      throw new ValidationError('Location is outside the supported Mumbai, Navi Mumbai, and Thane region. Please enter a location within this area.');
+      throw new ValidationError('Location is outside the supported Mumbai Metropolitan Region (MMR). Please enter a locality or station within MMR.');
     }
 
     // Validate coordinates via Zod

@@ -82,7 +82,7 @@ export async function reverseGeocodeAction(lat: number, lng: number): ActionResp
     }
     const { isWithinMumbaiRegion, getNearestStation } = await import('@/lib/maps/geocoding');
     if (!isWithinMumbaiRegion(lat, lng)) {
-      throw new ValidationError('Selected coordinates are outside Mumbai, Navi Mumbai, and Thane.');
+      throw new ValidationError('Selected coordinates are outside the Mumbai Metropolitan Region (MMR).');
     }
     const nearest = getNearestStation(lat, lng);
     return apiResponse.success({

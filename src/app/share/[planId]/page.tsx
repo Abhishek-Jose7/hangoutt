@@ -2,7 +2,7 @@ import { getSharedPlanAction } from '@/actions/planner';
 import Link from 'next/link';
 import { MapPin, Clock, Coins } from 'lucide-react';
 import ShareButton from './ShareButton';
-import FinalizedItineraryMapPanel from '@/components/FinalizedItineraryMapPanel';
+import FinalizedItineraryMapPanel, { buildPlaceGoogleUrl } from '@/components/FinalizedItineraryMapPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,7 +71,7 @@ export default async function SharePlanPage({ params }: { params: Promise<{ plan
                   <div>
                     <p className="text-[9px] uppercase tracking-widest text-neutral-500">{slot.arrivalTime} · {slot.category}</p>
                     <a
-                      href={slot.link || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${slot.name}, ${plan.meetupZone || 'Mumbai'}`)}`}
+                      href={buildPlaceGoogleUrl(slot, plan.meetupZone || 'Mumbai')}
                       target="_blank"
                       rel="noreferrer"
                       className="text-sm font-bold text-white uppercase tracking-wide hover:text-[#DC143C] hover:underline inline-block"
@@ -85,7 +85,7 @@ export default async function SharePlanPage({ params }: { params: Promise<{ plan
                 <div className="flex gap-3 text-[10px] text-neutral-500">
                   <span>{formatDuration(slot.durationMinutes)}</span>
                   <a
-                    href={slot.link || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${slot.name}, ${plan.meetupZone || 'Mumbai'}`)}`}
+                    href={buildPlaceGoogleUrl(slot, plan.meetupZone || 'Mumbai')}
                     target="_blank"
                     rel="noreferrer"
                     className="text-[#DC143C] uppercase tracking-widest hover:underline"

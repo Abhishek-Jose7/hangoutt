@@ -11,7 +11,7 @@ export interface GeocodingResult {
 }
 
 export function isWithinMumbaiRegion(lat: number, lng: number): boolean {
-  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 18.80 && lat <= 19.50 && lng >= 72.60 && lng <= 73.30;
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 18.70 && lat <= 19.65 && lng >= 72.60 && lng <= 73.40;
 }
 
 const EXTRA_MUMBAI_HUBS: Array<{ keyword: string; lat: number; lng: number; formattedAddress: string }> = [
@@ -68,7 +68,19 @@ const EXTRA_MUMBAI_HUBS: Array<{ keyword: string; lat: number; lng: number; form
   { keyword: 'vasai', lat: 19.3820, lng: 72.8320, formattedAddress: 'Vasai, Vasai-Virar, Maharashtra, India' },
   { keyword: 'mira-bhayandar', lat: 19.2952, lng: 72.8544, formattedAddress: 'Mira-Bhayandar, Thane District, Maharashtra, India' },
   { keyword: 'mira bhayandar', lat: 19.2952, lng: 72.8544, formattedAddress: 'Mira-Bhayandar, Thane District, Maharashtra, India' },
-  { keyword: 'navi mumbai', lat: 19.0330, lng: 73.0297, formattedAddress: 'Navi Mumbai, Maharashtra, India' },
+  { keyword: 'mira road', lat: 19.2815, lng: 72.8559, formattedAddress: 'Mira Road, Mira-Bhayandar, MMR, Maharashtra, India' },
+  { keyword: 'bhayandar', lat: 19.3120, lng: 72.8510, formattedAddress: 'Bhayandar, Mira-Bhayandar, MMR, Maharashtra, India' },
+  { keyword: 'virar', lat: 19.4570, lng: 72.8110, formattedAddress: 'Virar, Vasai-Virar, MMR, Maharashtra, India' },
+  { keyword: 'kalyan west', lat: 19.2437, lng: 73.1280, formattedAddress: 'Kalyan West, Kalyan-Dombivli, MMR, Maharashtra, India' },
+  { keyword: 'kalyan east', lat: 19.2340, lng: 73.1410, formattedAddress: 'Kalyan East, Kalyan-Dombivli, MMR, Maharashtra, India' },
+  { keyword: 'kalyan', lat: 19.2403, lng: 73.1305, formattedAddress: 'Kalyan, Kalyan-Dombivli, MMR, Maharashtra, India' },
+  { keyword: 'dombivli', lat: 19.2180, lng: 73.0870, formattedAddress: 'Dombivli, Kalyan-Dombivli, MMR, Maharashtra, India' },
+  { keyword: 'ulhasnagar', lat: 19.2215, lng: 73.1644, formattedAddress: 'Ulhasnagar, MMR, Maharashtra, India' },
+  { keyword: 'ambernath', lat: 19.2060, lng: 73.1850, formattedAddress: 'Ambernath, MMR, Maharashtra, India' },
+  { keyword: 'badlapur', lat: 19.1590, lng: 73.2240, formattedAddress: 'Badlapur, MMR, Maharashtra, India' },
+  { keyword: 'karjat', lat: 18.9107, lng: 73.3282, formattedAddress: 'Karjat, MMR, Maharashtra, India' },
+  { keyword: 'alibaug', lat: 18.6414, lng: 72.8722, formattedAddress: 'Alibaug, MMR, Maharashtra, India' },
+  { keyword: 'navi mumbai', lat: 19.0330, lng: 73.0297, formattedAddress: 'Navi Mumbai, MMR, Maharashtra, India' },
   { keyword: 'chhatrapati shivaji', lat: 18.9400, lng: 72.8354, formattedAddress: 'CSMT, Mumbai, Maharashtra, India' },
   { keyword: 'csmt', lat: 18.9400, lng: 72.8354, formattedAddress: 'CSMT, Mumbai, Maharashtra, India' },
   { keyword: 'cst', lat: 18.9400, lng: 72.8354, formattedAddress: 'CSMT, Mumbai, Maharashtra, India' },
@@ -117,7 +129,7 @@ export async function geocodeAddress(address: string): Promise<GeocodingResult> 
     const lat = Number(coordinateMatch[1]);
     const lng = Number(coordinateMatch[2]);
     if (!isWithinMumbaiRegion(lat, lng)) {
-      throw new ValidationError('Hangoutt currently supports coordinates in Mumbai, Navi Mumbai, and Thane only.');
+      throw new ValidationError('Hangoutt currently supports coordinates across the Mumbai Metropolitan Region (MMR).');
     }
     return { lat, lng, formattedAddress: `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
   }
@@ -133,7 +145,7 @@ export async function geocodeAddress(address: string): Promise<GeocodingResult> 
   }
 
   throw new ValidationError(
-    `Could not locate "${address}" in Mumbai, Navi Mumbai, or Thane. Try a neighborhood or station name (e.g., Bandra, Thane, Vashi).`
+    `Could not locate "${address}" across MMR (Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar, Panvel). Try a neighborhood or station name.`
   );
 }
 

@@ -3,7 +3,7 @@ import { ArrowLeft, Shield } from 'lucide-react';
 
 export const metadata = {
   title: 'Privacy Policy — Hangoutt',
-  description: 'Privacy policy for Hangoutt (Mumbai, Navi Mumbai & Thane outing planner).',
+  description: 'Privacy policy for Hangoutt (Mumbai Metropolitan Region outing planner).',
 };
 
 export default function PrivacyPage() {
@@ -24,13 +24,13 @@ export default function PrivacyPage() {
             Data & Location Privacy
           </div>
           <h1 className="font-heading text-4xl sm:text-5xl text-white">Privacy Policy</h1>
-          <p className="text-xs font-mono text-stone-500">Region: Mumbai, Navi Mumbai & Thane • Updated Dec 2026</p>
+          <p className="text-xs font-mono text-stone-500">Region: Full MMR (Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar &amp; Panvel) • Updated Dec 2026</p>
         </header>
 
         <section className="space-y-4 text-sm text-stone-300 leading-relaxed">
           <h2 className="text-base font-bold text-white uppercase tracking-wider font-mono">1. Information We Collect</h2>
           <p>
-            When you sign in via Clerk, Hangoutt stores your Clerk user ID, name, email address, and profile avatar to identify you inside planning groups. Inside a group, we store your submitted starting locality or coordinates (strictly within Mumbai, Navi Mumbai, and Thane), per-head budget, activity preferences, and itinerary votes.
+            When you sign in via Clerk, Hangoutt stores your Clerk user ID, name, email address, and profile avatar to identify you inside planning groups. Inside a group, we store your submitted starting locality or coordinates (across the supported Mumbai Metropolitan Region), per-head budget, activity preferences, and itinerary votes.
           </p>
 
           <h2 className="text-base font-bold text-white uppercase tracking-wider font-mono pt-2">2. How Location Coordinates Are Protected</h2>

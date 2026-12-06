@@ -195,7 +195,7 @@ async function resolveLocation(input: QuickPlanInput): Promise<{
     // Unrecognized area name — geocode it and keep the user's wording.
     const geo = await geocodeAddress(input.location);
     if (!validateCoordinates(geo.lat, geo.lng)) {
-      throw new ValidationError(`"${input.location}" is outside the supported Mumbai, Navi Mumbai, and Thane region.`);
+      throw new ValidationError(`"${input.location}" is outside the supported Mumbai Metropolitan Region (MMR).`);
     }
     return { area: { lat: geo.lat, lng: geo.lng, name: input.location, radiusKm } };
   }
@@ -203,7 +203,7 @@ async function resolveLocation(input: QuickPlanInput): Promise<{
   if (input.mode === 'PIN') {
     const geo = await geocodeAddress(input.location);
     if (!validateCoordinates(geo.lat, geo.lng)) {
-      throw new ValidationError(`"${input.location}" is outside the supported Mumbai, Navi Mumbai, and Thane region.`);
+      throw new ValidationError(`"${input.location}" is outside the supported Mumbai Metropolitan Region (MMR).`);
     }
     return { area: { lat: geo.lat, lng: geo.lng, name: geo.formattedAddress || input.location, radiusKm } };
   }

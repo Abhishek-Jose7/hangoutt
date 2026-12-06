@@ -38,7 +38,7 @@ export const RAILWAY_STATIONS: Station[] = [
   { name: 'Vile Parle Railway Station', lat: 19.0988, lng: 72.8373 },
 
   // Western Suburbs
-  { name: 'Andheri Railway Station', lat: 19.1136, lng: 72.8697 },
+  { name: 'Andheri Railway Station', lat: 19.1197, lng: 72.8464 },
   { name: 'Jogeshwari Railway Station', lat: 19.1360, lng: 72.8488 },
   { name: 'Ram Mandir Railway Station', lat: 19.1510, lng: 72.8472 },
   { name: 'Goregaon Railway Station', lat: 19.1648, lng: 72.8492 },

@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { PlannerSkeleton } from '@/components/shared/BasicSkeleton';
 import { getCategoryImageUrl } from '@/lib/utils/categoryImages';
 import FinalizedItineraryMapPanel, { buildPlaceGoogleUrl } from '@/components/FinalizedItineraryMapPanel';
+import ItineraryJourneyTimeline from '@/components/ItineraryJourneyTimeline';
 
 function DeadlineCountdownBadge({
   votingStatus,
@@ -89,6 +90,7 @@ export default function PlannerPage() {
   const [isCasting, setIsCasting] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [members, setMembers] = useState<any[]>([]);
+  const [groupLocations, setGroupLocations] = useState<any[]>([]);
   const [isRegenOpen, setIsRegenOpen] = useState(false);
   const [selectedRegenOpts, setSelectedRegenOpts] = useState<string[]>([]);
   const [isRegenerating, setIsRegenerating] = useState(false);
@@ -208,6 +210,7 @@ export default function PlannerPage() {
         if (groupRes.success) {
           setGroup(groupRes.data.group);
           setMembers(groupRes.data.members || []);
+          setGroupLocations(groupRes.data.locations || []);
           setIsAdmin(groupRes.data.currentUser.role === 'ADMIN');
           setCurrentUserId(groupRes.data.currentUser.id ?? groupRes.data.currentUser.userId ?? null);
           setVotingStatus(groupRes.data.group.votingStatus);
@@ -518,7 +521,7 @@ export default function PlannerPage() {
           const activityCost = Math.max(0, Math.round((plan.totalEstimatedCostPerHead || 0) - (plan.avgTotalCost || 0)));
 
           return (
-            <Card key={plan.id} className="border border-stone-800/80 bg-[#121214] shadow-lg rounded-[12px] flex flex-col justify-between min-h-[540px] xl:h-full snap-center snap-always w-[calc(100vw-2.5rem)] sm:w-[540px] md:w-[600px] xl:w-full flex-shrink-0 xl:flex-shrink mx-auto pb-4 sm:pb-5">
+            <Card key={plan.id} className="border border-stone-800/80 bg-[#121214] shadow-lg rounded-[12px] flex flex-col justify-between min-h-[430px] xl:h-full snap-center snap-always w-[calc(100vw-2rem)] sm:w-[540px] md:w-[600px] xl:w-full flex-shrink-0 xl:flex-shrink mx-auto pb-3 sm:pb-5">
               <CardHeader className="pb-3 border-b border-stone-800/70 hidden xl:block">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                   <div className="space-y-1">
@@ -660,7 +663,7 @@ export default function PlannerPage() {
                               <div className="pl-3 text-[11px] text-neutral-400 font-mono flex items-center gap-2">
                                 <span className="text-neutral-600">↓</span>
                                 <span>
-                                  {slot.travelToNextMinutes > 15 ? 'Auto / cab' : 'Walk'} ~{slot.travelToNextMinutes}m
+                                  {slot.travelToNextMinutes > 12 ? 'Auto / cab' : 'Walk'} ~{slot.travelToNextMinutes}m
                                   {slot.travelToNextCost > 0 ? ` (₹${slot.travelToNextCost})` : ''} to {nextSlot.name}
                                 </span>
                               </div>
@@ -1159,139 +1162,37 @@ export default function PlannerPage() {
                 </div>
               </DialogHeader>
 
-              <div className="space-y-5">
-                {/* Concise Summary */}
-                <div className="rounded-[8px] border border-stone-800 bg-black/35 p-4 space-y-2.5">
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div>
-                      <p className="text-[10px] text-neutral-500 uppercase font-mono">Total / Head</p>
-                      <p className="text-sm font-bold text-white mt-0.5">₹{Math.round(plan.totalEstimatedCostPerHead || 0)}</p>
-                      <p className="text-[10px] text-neutral-500">Stops ₹{activityCost} + travel</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-neutral-500 uppercase font-mono">Outing Window</p>
-                      <p className="text-xs font-bold text-white mt-1">{getOutingWindow(plan)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-neutral-500 uppercase font-mono">Duration</p>
-                      <p className="text-sm font-bold text-white mt-0.5">{Math.floor(plan.totalDurationMinutes / 60)}h {plan.totalDurationMinutes % 60}m</p>
-                    </div>
+              <div className="space-y-4">
+                <div className="grid grid-cols-3 gap-2 rounded-[8px] border border-stone-800 bg-black/35 p-3 text-center">
+                  <div>
+                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Total / Head</p>
+                    <p className="text-sm font-bold text-white mt-0.5">₹{Math.round(plan.totalEstimatedCostPerHead || 0)}</p>
+                    <p className="text-[9px] text-neutral-500">Stops ₹{activityCost} + 1-way</p>
                   </div>
-                  <p className="text-xs text-neutral-300 border-t border-stone-800/80 pt-2.5">
-                    {orderedSlots.length} stops in {plan.meetupZone || plan.name}.
-                    {myTravel ? ` Your commute: ~${myTravel.totalTime}m (₹${myTravel.totalCost}).` : ` Group avg commute: ~${plan.avgTotalTime}m.`}
-                  </p>
+                  <div>
+                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Window</p>
+                    <p className="text-[11px] font-bold text-white mt-1">{getOutingWindow(plan)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Duration</p>
+                    <p className="text-sm font-bold text-white mt-0.5">{Math.floor(plan.totalDurationMinutes / 60)}h {plan.totalDurationMinutes % 60}m</p>
+                  </div>
                 </div>
+
+                {/* Clear Step-by-Step Station -> Zone -> Stops -> Return Flow */}
+                <ItineraryJourneyTimeline
+                  plan={plan}
+                  slots={orderedSlots}
+                  members={members}
+                  locations={groupLocations}
+                  currentUserId={currentUserId}
+                />
 
                 {/* Open Map + Station / Current Location distances */}
                 <FinalizedItineraryMapPanel
                   slots={orderedSlots}
                   meetupZone={plan.meetupZone || plan.name}
                 />
-
-                {/* Timeline slots with clickable Google links */}
-                <div className="relative border-l border-stone-800 pl-6 ml-3 space-y-5 text-xs">
-                  {orderedSlots.map((slot: any, index: number) => {
-                    const startClock = formatSlotClock(slot.arrivalTime);
-                    const endClock = getEndTime(slot.arrivalTime, slot.durationMinutes || 60);
-                    const googleUrl = buildPlaceGoogleUrl(slot, plan.meetupZone || plan.name);
-                    return (
-                      <div key={index} className="relative">
-                        <span className="absolute -left-[35px] top-1.5 flex h-5 w-5 items-center justify-center rounded-[4px] bg-stone-800 border border-stone-700 text-white text-[9px] font-mono font-bold">
-                          {slot.slotOrder}
-                        </span>
-                        
-                        <div className="bg-black/40 border border-stone-800 rounded-[10px] p-3.5 space-y-2">
-                          <div className="flex justify-between items-start gap-2">
-                            <div>
-                              <a
-                                href={googleUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-xs font-bold text-white hover:text-[#ff6b7e] hover:underline"
-                              >
-                                <span>{slot.name}</span>
-                                <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                              </a>
-                              <p className="text-[10px] font-mono text-neutral-500 uppercase mt-0.5">
-                                {String(slot.category || '').replaceAll('_', ' ')}
-                              </p>
-                            </div>
-                            <span className="text-[10px] font-mono text-neutral-300 bg-stone-900 border border-stone-800 px-2 py-0.5 rounded-[4px] whitespace-nowrap">
-                              {startClock} – {endClock} ({slot.durationMinutes}m)
-                            </span>
-                          </div>
-                          {slot.note && (
-                            <p className="text-xs text-neutral-300 leading-relaxed">
-                              {slot.note}
-                            </p>
-                          )}
-                          <div className="pt-2 border-t border-stone-800/70 flex justify-between items-center text-[10px] text-neutral-400 font-mono">
-                            <span>
-                              Est. spend: ₹{slot.estimatedCostPerHead === 0 ? '0 (Free)' : `${Math.max(0, Math.round((slot.estimatedCostPerHead * 0.75)/50)*50)} – ₹${Math.round((slot.estimatedCostPerHead * 1.25)/50)*50}`}
-                            </span>
-                            <a
-                              href={googleUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-[#ff6b7e] hover:underline inline-flex items-center gap-1"
-                            >
-                              Open on Google <ExternalLink className="h-3 w-3" />
-                            </a>
-                          </div>
-                        </div>
-
-                        {index < orderedSlots.length - 1 && slot.travelToNextMinutes !== null && (
-                          <div className="my-3 relative pl-4 border-l border-dashed border-stone-700 text-[11px] text-neutral-400 font-mono -ml-6">
-                            <span>
-                              {slot.travelToNextMinutes > 15
-                                ? `Auto / cab ~${slot.travelToNextMinutes} mins (₹${slot.travelToNextCost || Math.ceil((26 + (slot.travelToNextMinutes / 3) * 17) / 2)})`
-                                : `Walk ~${slot.travelToNextMinutes} mins`}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Member travel breakdown */}
-                {plan.memberTravelMetrics && plan.memberTravelMetrics.length > 0 && (
-                  <div className="border-t border-stone-800 pt-4">
-                    <h4 className="text-[10px] font-bold text-neutral-300 uppercase tracking-widest mb-2 font-mono">
-                      Commute by Member
-                    </h4>
-                    <div className="bg-black/40 border border-stone-800 rounded-[8px] overflow-hidden">
-                      <table className="w-full text-left text-[11px] font-mono">
-                        <thead>
-                          <tr className="border-b border-stone-800 text-neutral-500 uppercase">
-                            <th className="py-2 px-2.5">Member</th>
-                            <th className="py-2 px-2">Breakdown</th>
-                            <th className="py-2 px-2.5 text-right">Total</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-stone-900">
-                          {plan.memberTravelMetrics.map((mt: any, mtIdx: number) => {
-                            const memberObj = members.find((m: any) => m.userId === mt.userId);
-                            return (
-                              <tr key={mtIdx} className="text-neutral-300">
-                                <td className="py-2 px-2.5 font-semibold text-white">{memberObj?.name || 'Participant'}</td>
-                                <td className="py-2 px-2 text-neutral-400">
-                                  {mt.trainTime > 0 ? `Train ${mt.trainTime}m ` : ''}
-                                  {mt.cabTime > 0 ? `Auto ${mt.cabTime}m ` : ''}
-                                  {mt.walkTime > 0 ? `Walk ${mt.walkTime}m` : ''}
-                                </td>
-                                <td className="py-2 px-2.5 text-right font-bold text-white">
-                                  {mt.totalTime}m (₹{mt.totalCost})
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
               </div>
             </DialogContent>
           </Dialog>

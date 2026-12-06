@@ -168,3 +168,73 @@ test('selectCandidateZones finds corridor-fair midpoints instead of skewed endpo
   assert.equal(cpZones.includes('Seawoods'), false);
   assert.equal(cpZones.includes('Belapur'), false);
 });
+
+test('quality venues with CHS/Tower/Residency addresses pass filter and fair zones cover balanced corridors', async () => {
+  assert.equal(
+    isHangoutWorthyCandidate({
+      name: "Fresto'm",
+      address: 'Shop 12, Green Park CHS Residency, Mulund West, Mumbai',
+      category: 'CAFE',
+      rating: 4.9,
+      reviewCount: 423,
+    }),
+    true
+  );
+  assert.equal(
+    isHangoutWorthyCandidate({
+      name: 'Gremy All Day',
+      address: 'Shop 4, Sai Tower, Bhandup West, Mumbai',
+      category: 'RESTAURANT',
+      rating: 4.5,
+      reviewCount: 612,
+    }),
+    true
+  );
+
+  const borivali = await geocodeAddress('borivali');
+  const seawoods = await geocodeAddress('seawoods');
+  const bsZones = selectCandidateZones([borivali, seawoods], '17:30').slice(0, 6).map((z) => z.name);
+  assert.equal(bsZones.includes('Nerul'), false, `Borivali+Seawoods should not bias into Nerul: ${bsZones.join(', ')}`);
+  assert.ok(bsZones.some((z) => ['Bandra', 'Ghatkopar', 'Kurla', 'Dadar', 'BKC', 'Andheri'].includes(z)), `expected Western/Harbour rail hubs, got ${bsZones.join(', ')}`);
+
+  const midHop = calculateMumbaiTravelBreakdown({ lat: 19.1519, lng: 72.9396 }, { lat: 19.1660, lng: 72.9420 }, '17:30');
+  assert.ok(midHop.autoTime > 0, `expected short auto/cab leg for >1km hop instead of long walk, got walk=${midHop.walkingTime}m, auto=${midHop.autoTime}m`);
+
+  const bandra = await geocodeAddress('bandra');
+  const bbZones = selectCandidateZones([bandra, borivali], '17:30').slice(0, 6).map((z) => z.name);
+  assert.ok(bbZones.some((z) => ['Andheri', 'Goregaon', 'Jogeshwari', 'Malad', 'Santacruz', 'Vile Parle', 'Juhu'].includes(z)), `got ${bbZones.join(', ')}`);
+});
+
+test('extended MMR towns (Kalyan, Ulhasnagar, Mira Road, Virar) resolve within bounds and central trunk stays aligned', async () => {
+  const kalyan = await geocodeAddress('kalyan');
+  const dadar = await geocodeAddress('dadar');
+  const ulhasnagar = await geocodeAddress('ulhasnagar');
+  const miraRoad = await geocodeAddress('mira road');
+  const outerVirarCoord = await geocodeAddress('19.5076, 72.8110');
+  assert.ok(kalyan.lat > 19.2 && kalyan.lng > 73.1);
+  assert.ok(ulhasnagar.lat > 19.2 && ulhasnagar.lng > 73.15);
+  assert.ok(miraRoad.lat > 19.25 && miraRoad.lng < 72.88);
+  assert.equal(outerVirarCoord.lat, 19.5076);
+
+  const kdZones = selectCandidateZones([kalyan, dadar], '17:30').slice(0, 6).map((z) => z.name);
+  assert.ok(kdZones.some((z) => ['Mulund', 'Thane', 'Ghatkopar', 'Bhandup', 'Vikhroli', 'Kurla'].includes(z)), `expected Central trunk midpoints for Kalyan+Dadar, got ${kdZones.join(', ')}`);
+
+  assert.equal(
+    isHangoutWorthyCandidate({
+      name: 'Happy Home Fabrication & Glass',
+      category: 'RESTAURANT',
+      rating: 4.9,
+      reviewCount: 150,
+    }),
+    false
+  );
+  assert.equal(
+    isHangoutWorthyCandidate({
+      name: 'Art Guild House - B Wing',
+      category: 'MUSEUM',
+      rating: 4.4,
+      reviewCount: 200,
+    }),
+    false
+  );
+});
