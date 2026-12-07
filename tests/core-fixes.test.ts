@@ -251,9 +251,9 @@ test('extended MMR towns (Kalyan, Ulhasnagar, Mira Road, Virar) resolve within b
   );
 });
 
-test('MMR pricing helper and reconciled local.db reflect realistic least vs comfortable costs and crisp icons', () => {
+test('MMR pricing helper and reconciled local.db reflect realistic comfortable costs and crisp icons', () => {
   const koaEst = estimateMmrVenueCost({ name: 'KOA - Cafe & Bar (Thane)', category: 'CAFE' });
-  assert.ok(koaEst.optionalCostMin >= 400 && koaEst.optionalCostMin <= 500, `expected gastrobar least ~400-500, got ${koaEst.optionalCostMin}`);
+  assert.ok(koaEst.optionalCostMin >= 650 && koaEst.optionalCostMin <= 800, `expected gastrobar comfortable min ~650-800, got ${koaEst.optionalCostMin}`);
   assert.ok(koaEst.optionalCostMax >= 1200, `expected gastrobar comfort >= 1200, got ${koaEst.optionalCostMax}`);
 
   const relishEst = estimateMmrVenueCost({
@@ -261,7 +261,7 @@ test('MMR pricing helper and reconciled local.db reflect realistic least vs comf
     category: 'RESTAURANT',
     priceLevel: 'PRICE_LEVEL_EXPENSIVE',
   });
-  assert.ok(relishEst.optionalCostMin >= 325 && relishEst.optionalCostMin <= 450, `got ${relishEst.optionalCostMin}`);
+  assert.ok(relishEst.optionalCostMin >= 500 && relishEst.optionalCostMin <= 650, `got ${relishEst.optionalCostMin}`);
   assert.ok(relishEst.optionalCostMax >= 950, `expected comfort >= 950, got ${relishEst.optionalCostMax}`);
 
   const thirdWaveMallEst = estimateMmrVenueCost({
@@ -269,7 +269,7 @@ test('MMR pricing helper and reconciled local.db reflect realistic least vs comf
     category: 'CAFE',
     priceLevel: 'PRICE_LEVEL_VERY_EXPENSIVE',
   });
-  assert.equal(thirdWaveMallEst.optionalCostMin, 225);
+  assert.equal(thirdWaveMallEst.optionalCostMin, 325);
   assert.equal(thirdWaveMallEst.optionalCostMax, 750);
 
   const bbqEst = estimateMmrVenueCost({
@@ -283,7 +283,7 @@ test('MMR pricing helper and reconciled local.db reflect realistic least vs comf
     category: 'RESTAURANT',
     priceRange: { startPrice: { currencyCode: 'INR', units: '850' }, endPrice: { currencyCode: 'INR', units: '1300' } },
   });
-  assert.equal(rangeEst.optionalCostMin, 450);
+  assert.equal(rangeEst.optionalCostMin, 700);
   assert.equal(rangeEst.optionalCostMax, 1300);
 
   const dbPath = path.resolve(process.cwd(), 'local.db');
@@ -291,11 +291,15 @@ test('MMR pricing helper and reconciled local.db reflect realistic least vs comf
   try {
     const koaRow = db.prepare(`SELECT pc.optional_cost_min AS minCost, pc.optional_cost_max AS maxCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'GOOGLE_ChIJXR5cHua55zsRUksF1No0oUY'`).get() as any;
     const relishRow = db.prepare(`SELECT pc.optional_cost_min AS minCost, pc.optional_cost_max AS maxCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'mmr_2d8be3fc556b'`).get() as any;
+    const satkkarRow = db.prepare(`SELECT pc.optional_cost_min AS minCost, c.category FROM places p JOIN place_costs pc ON pc.place_id = p.id JOIN place_categories c ON c.place_id = p.id WHERE p.id = 'GOOGLE_ChIJbVKHy8LH5zsRThFUjdv7S5A'`).get() as any;
+    const lilGambyRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'district_b5f61831bf5b6455343a'`).get() as any;
     const bbqRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'GOOGLE_ChIJoQV1aBq55zsRNP51HJE9S0s'`).get() as any;
-    assert.ok((koaRow?.minCost ?? 0) >= 400 && (koaRow?.minCost ?? 0) <= 500, `expected KOA least ~450, got ${koaRow?.minCost}`);
+    assert.ok((koaRow?.minCost ?? 0) >= 650 && (koaRow?.minCost ?? 0) <= 750, `expected KOA comfortable min ~700, got ${koaRow?.minCost}`);
     assert.ok((koaRow?.maxCost ?? 0) >= 1400, `expected KOA comfort >= 1400, got ${koaRow?.maxCost}`);
-    assert.equal(relishRow?.minCost, 350, `expected Cafe Relish Meadows least 350, got ${relishRow?.minCost}`);
-    assert.ok((relishRow?.maxCost ?? 0) >= 850, `expected Cafe Relish Meadows comfort >= 850, got ${relishRow?.maxCost}`);
+    assert.equal(relishRow?.minCost, 525, `expected Cafe Relish Meadows comfortable min 525, got ${relishRow?.minCost}`);
+    assert.equal(satkkarRow?.category, 'RESTAURANT', `expected Satkkar Bar & Kitchen reclassified to RESTAURANT`);
+    assert.ok((satkkarRow?.minCost ?? 0) >= 475, `expected Satkkar comfortable min >= 475, got ${satkkarRow?.minCost}`);
+    assert.ok((lilGambyRow?.minCost ?? 0) >= 500, `expected Lil Gamby comfortable min >= 500, got ${lilGambyRow?.minCost}`);
     assert.equal(bbqRow?.minCost, 1050, `expected Barbeque Nation fixed buffet min 1050, got ${bbqRow?.minCost}`);
   } finally {
     db.close();

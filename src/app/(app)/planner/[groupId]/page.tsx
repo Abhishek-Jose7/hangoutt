@@ -566,105 +566,102 @@ export default function PlannerPage() {
               </CardHeader>
               <CardContent className="pt-4 sm:pt-6 space-y-4 flex-grow flex flex-col justify-between">
                 
-                {/* Mobile/Tablet Vertical Rich Card */}
-                <div className="flex xl:hidden flex-col justify-between flex-grow space-y-4 text-xs">
-                  <div className="space-y-3.5">
-                    <div className="flex gap-3.5 items-start">
-                      <div className="w-[84px] h-[84px] rounded-[8px] overflow-hidden flex-shrink-0 relative bg-stone-900 border border-stone-800">
+                {/* Mobile/Tablet Scannable Card */}
+                <div className="flex xl:hidden flex-col justify-between flex-grow space-y-3 text-xs">
+                  <div className="space-y-2.5">
+                    <div className="flex gap-3 items-center">
+                      <div className="w-14 h-14 rounded-[8px] overflow-hidden flex-shrink-0 relative bg-stone-900 border border-stone-800">
                         <img
                           src={orderedSlots[0]?.imageUrl || getFrontendFallbackImage(orderedSlots[0]?.category)}
                           alt={plan.name}
                           loading="lazy"
                           decoding="async"
-                          width={84}
-                          height={84}
+                          width={56}
+                          height={56}
                           className="w-full h-full object-cover"
                         />
                       </div>
 
-                      <div className="flex-grow space-y-1 min-w-0">
-                        <div className="flex justify-between items-start gap-2">
-                          <h3 className="text-sm font-bold text-white uppercase tracking-wider font-mono">
+                      <div className="flex-grow min-w-0 space-y-1">
+                        <div className="flex justify-between items-center gap-2">
+                          <h3 className="text-sm font-bold text-white uppercase tracking-wider font-mono truncate">
                             {plan.name}
                           </h3>
                           <span className="border border-stone-800 bg-stone-900 text-neutral-300 text-[9px] font-mono py-0.5 px-2 rounded-[4px] flex-shrink-0 whitespace-nowrap">
-                            {voteCount} votes
+                            {isWinningPlan ? 'FINAL' : `${voteCount} votes`}
                           </span>
                         </div>
-                        <p className="text-xs text-neutral-400 leading-snug">
-                          {plan.tagline}
-                        </p>
-                        <p className="text-[11px] font-mono text-neutral-400 pt-0.5">
-                          {budgetTierLabels[plan.budgetTier] || 'Balanced'}
-                          {shortenArchetypeLabel(plan.archetypeLabel) ? ` · ${shortenArchetypeLabel(plan.archetypeLabel)}` : ''}
-                          {!hasOutdoorSlot(plan) ? ' · Indoor' : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-neutral-400">
+                          <span className="rounded bg-stone-900/90 border border-stone-800 px-1.5 py-0.5 text-neutral-200">
+                            {budgetTierLabels[plan.budgetTier] || 'Balanced'}
+                          </span>
+                          <span>{orderedSlots.length} stops · {Math.floor((plan.totalDurationMinutes || 0) / 60)}h {(plan.totalDurationMinutes || 0) % 60}m</span>
+                          {!hasOutdoorSlot(plan) && <span>· Indoor</span>}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Plain 2x2 Summary Grid */}
-                    <div className="grid grid-cols-2 gap-2 rounded-[8px] border border-stone-800/80 bg-black/35 p-3">
+                    {/* Compact 3-Metric Strip */}
+                    <div className="grid grid-cols-3 gap-1.5 rounded-[8px] border border-stone-800/80 bg-black/35 px-2.5 py-2 text-center">
                       <div>
-                        <p className="text-[10px] font-mono uppercase text-neutral-500">Cost / head</p>
-                        <p className="text-sm font-semibold text-white mt-0.5">₹{Math.round(plan.totalEstimatedCostPerHead || 0)}</p>
-                        <p className="text-[10px] text-neutral-500">Stops ₹{activityCost} + travel</p>
+                        <p className="text-[9px] font-mono uppercase text-neutral-500">Per head</p>
+                        <p className="text-xs font-bold text-white mt-0.5">₹{Math.round(plan.totalEstimatedCostPerHead || 0)}</p>
+                        <p className="text-[9px] text-neutral-500">Stops ₹{activityCost}</p>
                       </div>
-                      <div>
-                        <p className="text-[10px] font-mono uppercase text-neutral-500">{myTravel ? 'Your commute' : 'Group commute'}</p>
-                        <p className="text-sm font-semibold text-white mt-0.5">{myTravel ? myTravel.totalTime : plan.avgTotalTime} mins</p>
-                        <p className="text-[10px] text-neutral-500">
-                          {myTravel ? `~₹${myTravel.totalCost} fare` : `${plan.shortestTravelTime}–${plan.longestTravelTime}m spread`}
+                      <div className="border-x border-stone-800/80 px-1">
+                        <p className="text-[9px] font-mono uppercase text-neutral-500">{myTravel ? 'Commute' : 'Avg ETA'}</p>
+                        <p className="text-xs font-bold text-white mt-0.5">{myTravel ? myTravel.totalTime : plan.avgTotalTime}m</p>
+                        <p className="text-[9px] text-neutral-500">
+                          {myTravel ? `~₹${myTravel.totalCost}` : `${plan.shortestTravelTime}–${plan.longestTravelTime}m`}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] font-mono uppercase text-neutral-500">Time window</p>
-                        <p className="text-xs font-semibold text-white mt-0.5">{getOutingWindow(plan)}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-mono uppercase text-neutral-500">Total outing</p>
-                        <p className="text-xs font-semibold text-white mt-0.5">
-                          {orderedSlots.length} stops · {Math.floor((plan.totalDurationMinutes || 0) / 60)}h {(plan.totalDurationMinutes || 0) % 60}m
-                        </p>
+                        <p className="text-[9px] font-mono uppercase text-neutral-500">Window</p>
+                        <p className="text-[11px] font-bold text-white mt-0.5 truncate">{getOutingWindow(plan)}</p>
+                        <p className="text-[9px] text-neutral-500">{orderedSlots.length} stop{orderedSlots.length === 1 ? '' : 's'}</p>
                       </div>
                     </div>
 
-                    {/* Full Vertical Stops Preview (not truncated strip) */}
-                    <div className="space-y-2.5 pt-1">
-                      <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">Stops &amp; travel</p>
+                    {/* Compact Scannable Stops */}
+                    <div className="space-y-1.5">
                       {orderedSlots.map((slot: any, sIdx: number) => {
                         const nextSlot = orderedSlots[sIdx + 1];
                         const startClock = formatSlotClock(slot.arrivalTime);
                         const endClock = getEndTime(slot.arrivalTime, slot.durationMinutes || 60);
+                        const slotMin = Math.round(slot.estimatedCostPerHead || 0);
+                        const slotMax = Math.round((slot.mandatoryCost || 0) + (slot.optionalCostMax || 0));
+                        const priceText = slotMin === 0
+                          ? 'Free'
+                          : slotMax > slotMin + 120
+                            ? `₹${slotMin}–${slotMax}`
+                            : `₹${slotMin}`;
                         return (
-                          <div key={slot.id || sIdx} className="space-y-1.5">
-                            <div className="rounded-[8px] border border-stone-800/80 bg-black/40 p-3 space-y-1">
-                              <div className="flex items-start justify-between gap-2">
+                          <div key={slot.id || sIdx} className="space-y-1">
+                            <div className="rounded-[8px] border border-stone-800/80 bg-black/40 px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
                                 <a
                                   href={buildPlaceGoogleUrl(slot, plan.meetupZone || plan.name)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-xs font-semibold text-white hover:text-[#ff6b7e] hover:underline inline-flex items-center gap-1"
+                                  className="text-xs font-semibold text-white hover:text-[#ff6b7e] hover:underline inline-flex items-center gap-1 max-w-full"
                                 >
-                                  <span>{sIdx + 1}. {slot.name}</span>
-                                  <ExternalLink className="h-3 w-3 shrink-0 opacity-75" />
+                                  <span className="truncate">{sIdx + 1}. {slot.name}</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                                 </a>
-                                <span className="text-[10px] font-mono text-neutral-400 shrink-0">
-                                  {slot.estimatedCostPerHead > 0 ? `₹${slot.estimatedCostPerHead}` : 'Free'}
-                                </span>
+                                <p className="text-[10px] font-mono text-neutral-400 mt-0.5">
+                                  {startClock} – {endClock} · <span className="uppercase">{String(slot.category || '').replaceAll('_', ' ')}</span>
+                                </p>
                               </div>
-                              <p className="text-[11px] font-mono text-neutral-400">
-                                {startClock} – {endClock} ({slot.durationMinutes}m) · {String(slot.category || '').replaceAll('_', ' ').toLowerCase()}
-                              </p>
-                              {slot.note && (
-                                <p className="text-[11px] text-neutral-400 leading-snug">{slot.note}</p>
-                              )}
+                              <span className="text-[11px] font-mono font-semibold text-neutral-200 shrink-0 whitespace-nowrap">
+                                {priceText}
+                              </span>
                             </div>
                             {nextSlot && slot.travelToNextMinutes != null && (
-                              <div className="pl-3 text-[11px] text-neutral-400 font-mono flex items-center gap-2">
-                                <span className="text-neutral-600">↓</span>
+                              <div className="pl-2.5 text-[10px] text-neutral-500 font-mono flex items-center gap-1.5">
+                                <span>↓</span>
                                 <span>
-                                  {slot.travelToNextMinutes > 12 ? 'Auto / cab' : 'Walk'} ~{slot.travelToNextMinutes}m
-                                  {slot.travelToNextCost > 0 ? ` (₹${slot.travelToNextCost})` : ''} to {nextSlot.name}
+                                  {slot.travelToNextMinutes > 12 ? 'Auto' : 'Walk'} {slot.travelToNextMinutes}m
+                                  {slot.travelToNextCost > 0 ? ` · ₹${slot.travelToNextCost}` : ''}
                                 </span>
                               </div>
                             )}
@@ -674,21 +671,21 @@ export default function PlannerPage() {
                     </div>
                   </div>
 
-                  <div className="flex gap-2.5 pt-2">
+                  <div className="flex gap-2 pt-1">
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => setActiveDetailPlanId(plan.id)}
-                      className="border-stone-800 bg-stone-900/70 hover:bg-stone-800 text-neutral-200 text-[10px] font-mono font-bold uppercase tracking-wider rounded-[6px] px-3 py-2.5 cursor-pointer flex-1"
+                      className="border-stone-800 bg-stone-900/70 hover:bg-stone-800 text-neutral-200 text-[10px] font-mono font-bold uppercase tracking-wider rounded-[6px] px-3 py-2 cursor-pointer flex-1"
                     >
-                      Full Details &amp; Map
+                      Details &amp; Map
                     </Button>
                     {votingStatus === 'OPEN' && (
                       <Button
                         size="sm"
                         disabled={isCasting || userVotedPlanId === plan.id}
                         onClick={() => handleVoteCast(plan.id)}
-                        className={`font-mono font-bold rounded-[6px] uppercase tracking-wider text-[10px] px-4 py-2.5 cursor-pointer flex-1 ${
+                        className={`font-mono font-bold rounded-[6px] uppercase tracking-wider text-[10px] px-4 py-2 cursor-pointer flex-1 ${
                           userVotedPlanId === plan.id
                             ? 'bg-stone-800 border border-stone-600 text-white'
                             : 'bg-[#DC143C] hover:bg-[#B80F2E] text-white'
@@ -789,7 +786,13 @@ export default function PlannerPage() {
                                   )}
                                   <div className="pt-2 border-t border-stone-800/70 flex justify-between items-center text-[10px] text-neutral-400 font-mono">
                                     <span>
-                                      Est. spend: ₹{slot.estimatedCostPerHead === 0 ? '0 (Free)' : `${Math.max(0, Math.round((slot.estimatedCostPerHead * 0.75)/50)*50)} – ₹${Math.round((slot.estimatedCostPerHead * 1.25)/50)*50}`}
+                                      {slot.estimatedCostPerHead === 0
+                                        ? 'Free'
+                                        : (() => {
+                                            const minC = Math.round(slot.estimatedCostPerHead || 0);
+                                            const maxC = Math.round((slot.mandatoryCost || 0) + (slot.optionalCostMax || 0));
+                                            return maxC > minC + 100 ? `Est. ₹${minC}–₹${maxC}` : `Est. ₹${minC}`;
+                                          })()}
                                     </span>
                                     <a
                                       href={googleUrl}
@@ -797,7 +800,7 @@ export default function PlannerPage() {
                                       rel="noopener noreferrer"
                                       className="text-[#ff6b7e] hover:underline inline-flex items-center gap-1"
                                     >
-                                      Google Maps <ExternalLink className="h-3 w-3" />
+                                      Google Search <ExternalLink className="h-3 w-3" />
                                     </a>
                                   </div>
                                 </div>
@@ -931,10 +934,9 @@ export default function PlannerPage() {
 
       {/* Side-by-Side Comparison */}
       {plans.length > 0 && (
-        <Card className="border border-stone-800 bg-[#121214] text-white rounded-[12px] p-5 text-xs w-full mt-8">
-          <CardHeader className="p-0 pb-3.5 border-b border-stone-800">
-            <CardTitle className="text-xs font-mono font-bold uppercase tracking-widest text-neutral-200">Side-by-Side Route Comparison</CardTitle>
-            <CardDescription className="text-xs text-neutral-400">Clear comparison of cost, commute time, and stops across all options.</CardDescription>
+        <Card className="border border-stone-800 bg-[#121214] text-white rounded-[12px] p-4 sm:p-5 text-xs w-full mt-6">
+          <CardHeader className="p-0 pb-3 border-b border-stone-800">
+            <CardTitle className="text-xs font-mono font-bold uppercase tracking-widest text-neutral-200">Compare Options</CardTitle>
           </CardHeader>
           <CardContent className="p-0 pt-4">
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
@@ -1145,16 +1147,13 @@ export default function PlannerPage() {
         return (
           <Dialog open={activeDetailPlanId !== null} onOpenChange={(open) => !open && setActiveDetailPlanId(null)}>
             <DialogContent className="sm:max-w-xl md:max-w-2xl max-h-[88vh] overflow-y-auto scrollbar-none border border-stone-800 bg-[#121214] text-white rounded-[12px] p-5 sm:p-6 text-xs">
-              <DialogHeader className="border-b border-stone-800 pb-3 mb-4">
-                <div className="flex justify-between items-start gap-4">
-                  <div className="space-y-1">
-                    <DialogTitle className="text-sm font-bold text-white uppercase tracking-widest font-mono">{plan.name}</DialogTitle>
-                    <p className="text-[11px] font-mono text-neutral-400">
-                      {budgetTierLabels[plan.budgetTier] || 'Balanced'}
-                      {shortenArchetypeLabel(plan.archetypeLabel) ? ` · ${shortenArchetypeLabel(plan.archetypeLabel)}` : ''}
-                      {!hasOutdoorSlot(plan) ? ' · Indoor' : ''}
+              <DialogHeader className="border-b border-stone-800 pb-2.5 mb-3">
+                <div className="flex justify-between items-center gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <DialogTitle className="text-sm font-bold text-white uppercase tracking-widest font-mono truncate">{plan.name}</DialogTitle>
+                    <p className="text-[10px] font-mono text-neutral-400">
+                      {budgetTierLabels[plan.budgetTier] || 'Balanced'} · {orderedSlots.length} stops · {Math.floor(plan.totalDurationMinutes / 60)}h {plan.totalDurationMinutes % 60}m
                     </p>
-                    <p className="text-xs text-neutral-300 leading-relaxed mt-1">{plan.tagline}</p>
                   </div>
                   <Badge className="bg-stone-900 text-neutral-300 border border-stone-800 text-[10px] py-0.5 px-2 rounded-[4px] flex-shrink-0 font-mono">
                     {isWinningPlan ? 'FINALIZED' : `${voteCount} votes`}
@@ -1162,20 +1161,20 @@ export default function PlannerPage() {
                 </div>
               </DialogHeader>
 
-              <div className="space-y-4">
-                <div className="grid grid-cols-3 gap-2 rounded-[8px] border border-stone-800 bg-black/35 p-3 text-center">
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-1.5 rounded-[8px] border border-stone-800 bg-black/35 px-2.5 py-2 text-center">
                   <div>
-                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Total / Head</p>
-                    <p className="text-sm font-bold text-white mt-0.5">₹{Math.round(plan.totalEstimatedCostPerHead || 0)}</p>
-                    <p className="text-[9px] text-neutral-500">Stops ₹{activityCost} + 1-way</p>
+                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Total / head</p>
+                    <p className="text-xs font-bold text-white mt-0.5">₹{Math.round(plan.totalEstimatedCostPerHead || 0)}</p>
+                    <p className="text-[9px] text-neutral-500">Stops ₹{activityCost}</p>
                   </div>
-                  <div>
+                  <div className="border-x border-stone-800/80 px-1">
                     <p className="text-[9px] text-neutral-500 uppercase font-mono">Window</p>
-                    <p className="text-[11px] font-bold text-white mt-1">{getOutingWindow(plan)}</p>
+                    <p className="text-[11px] font-bold text-white mt-0.5">{getOutingWindow(plan)}</p>
                   </div>
                   <div>
-                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Duration</p>
-                    <p className="text-sm font-bold text-white mt-0.5">{Math.floor(plan.totalDurationMinutes / 60)}h {plan.totalDurationMinutes % 60}m</p>
+                    <p className="text-[9px] text-neutral-500 uppercase font-mono">Commute</p>
+                    <p className="text-xs font-bold text-white mt-0.5">{myTravel ? `${myTravel.totalTime}m` : `${plan.avgTotalTime}m`}</p>
                   </div>
                 </div>
 

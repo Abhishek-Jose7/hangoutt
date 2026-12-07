@@ -341,7 +341,12 @@ export default function ChosenRouteView({
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="rounded-lg bg-white/5 px-2.5 py-1 text-xs font-semibold text-neutral-200 border border-white/10">
-                          {slot.estimatedCostPerHead > 0 ? `₹${slot.estimatedCostPerHead}/head` : 'Free'}
+                          {(() => {
+                            const sMin = Math.round(slot.estimatedCostPerHead || 0);
+                            const sMax = Math.round((slot.mandatoryCost || 0) + (slot.optionalCostMax || 0));
+                            if (sMin <= 0) return 'Free';
+                            return sMax > sMin + 120 ? `₹${sMin}–${sMax}/head` : `₹${sMin}/head`;
+                          })()}
                         </span>
                         <button
                           type="button"
@@ -360,7 +365,7 @@ export default function ChosenRouteView({
                       </div>
                     </div>
 
-                    {slot.note && <p className="mt-2 text-xs leading-5 text-neutral-300">{slot.note}</p>}
+                    {slot.note && <p className="hidden sm:block mt-2 text-xs leading-5 text-neutral-300">{slot.note}</p>}
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-4 border-t border-white/5 pt-2 text-[11px]">
                       <a

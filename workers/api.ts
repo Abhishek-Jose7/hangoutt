@@ -2305,8 +2305,12 @@ async function discoverZonePlaces(db: D1Database, zoneName: string, lat: number,
                       ? 4
                       : null;
         const isGastroBar =
-          /&\s*bar\b|\bkitchen\s*&\s*bar\b|\bcafe\s*&\s*bar\b|\bbar\s*&\s*kitchen\b|\brestro|\bgastropub\b|\btaproom\b|\bbrewery\b|\bskydeck\b|\blounge\b/i.test(name) ||
+          /&\s*bar\b|\bkitchen\s*&\s*bar\b|\bbar\s*(?:&|and)\s*kitchen\b|\bkitchen\s*(?:&|and)\s*bar\b|\brestro\b|\bgastropub\b|\btaproom\b|\bmicrobrewery\b|\bbrewery\b|\bskydeck\b|\blounge\b|\bdhaba\b/i.test(name) ||
           types.some((t: string) => ['bar', 'pub', 'night_club', 'wine_bar', 'cocktail_bar'].includes(String(t).toLowerCase()));
+        const isPureDrinkBar = /\b(coffee\s*bar|espresso\s*bar|juice\s*bar|milkshake\s*bar|chai\s*bar|tea\s*bar)\b/i.test(name);
+        if (cat === 'CAFE' && isGastroBar && !isPureDrinkBar) {
+          cat = 'RESTAURANT';
+        }
         let mandatoryCost = 0;
         let optionalCostMin = 0;
         let optionalCostMax = 0;
@@ -2318,16 +2322,18 @@ async function discoverZonePlaces(db: D1Database, zoneName: string, lat: number,
             optionalCostMax = Math.max(cMin, cMax);
             return;
           }
-          const maxOut = Math.max(cMax, Math.round(cMin * 1.15));
-          const least = isGastroBar && cMin >= 500
-            ? round25(Math.max(275, cMin * 0.52))
+          const maxOut = Math.max(cMax, Math.round(cMin * 1.20));
+          const comfortMin = isGastroBar && cMin >= 500
+            ? round25(Math.max(450, cMin * 0.82))
             : cMin >= 1400
-              ? round25(Math.max(650, cMin * 0.55))
+              ? round25(Math.max(950, cMin * 0.80))
               : cat === 'DESSERT'
-                ? round25(Math.max(60, cMin * 0.55))
-                : round25(Math.max(75, cMin * 0.55));
-          optionalCostMin = Math.min(least, cMin);
-          optionalCostMax = maxOut;
+                ? round25(Math.max(125, cMin * 0.82))
+                : cat === 'CAFE'
+                  ? round25(Math.max(150, cMin * 0.82))
+                  : round25(Math.max(200, cMin * 0.82));
+          optionalCostMin = Math.min(comfortMin, maxOut);
+          optionalCostMax = Math.max(optionalCostMin, maxOut);
         };
 
         const rangeStart = Number(item.priceRange?.startPrice?.units);

@@ -79,25 +79,27 @@ export function computeLeastAndComfortableSpend(params: {
     };
   }
 
-  const comfortMin = Math.max(75, Math.round(params.comfortMin));
-  const comfortMax = Math.max(Math.round(params.comfortMax), Math.round(comfortMin * 1.15));
+  const comfortMin = Math.max(125, Math.round(params.comfortMin));
+  const comfortMax = Math.max(Math.round(params.comfortMax), Math.round(comfortMin * 1.20));
   const isFine = FINE_DINE_REGEX.test(params.name) || comfortMin >= 1400;
   const isBar = isGastroBarVenue(params.name, params.googleTypes);
 
-  let leastSpend: number;
+  let targetMin: number;
   if (isFine) {
-    leastSpend = roundTo25(Math.max(650, comfortMin * 0.55));
+    targetMin = roundTo25(Math.max(950, comfortMin * 0.80));
   } else if (isBar && comfortMin >= 500) {
-    leastSpend = roundTo25(Math.max(275, comfortMin * 0.52));
+    targetMin = roundTo25(Math.max(450, comfortMin * 0.82));
   } else if (cat === 'DESSERT') {
-    leastSpend = roundTo25(Math.max(60, comfortMin * 0.55));
+    targetMin = roundTo25(Math.max(125, comfortMin * 0.82));
+  } else if (cat === 'CAFE') {
+    targetMin = roundTo25(Math.max(150, comfortMin * 0.82));
   } else {
-    leastSpend = roundTo25(Math.max(75, comfortMin * 0.55));
+    targetMin = roundTo25(Math.max(200, comfortMin * 0.82));
   }
 
   return {
-    optionalCostMin: Math.min(leastSpend, comfortMin),
-    optionalCostMax: comfortMax,
+    optionalCostMin: Math.min(targetMin, comfortMax),
+    optionalCostMax: Math.max(targetMin, comfortMax),
   };
 }
 

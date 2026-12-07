@@ -744,6 +744,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-07T11:24:48.208Z"
+    },
+    {
+      "id": "73001a70-fd8e-4237-a93b-cca2102a61f3",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "hoi",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"drizzle/migrations/0040_repair_corrupted_locations.sql\",\"drizzle/migrations/0041_least_spend_pricing.sql\",\"local.db\",\"scripts/apply_least_spend_pricing.py\",\"scripts/reconcile_all_d1_prices.py\",\"src/actions/locations.ts\",\"src/app/(app)/admin/places/page.tsx\",\"src/components/ItineraryJourneyTimeline.tsx\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-07T12:29:18.821Z"
     }
   ]
 }

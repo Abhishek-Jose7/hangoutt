@@ -1892,28 +1892,32 @@ function getMealCopy(mealType: MealType): string {
 
 function getSlotDescription(slotName: string, category: string, zoneName: string, arrivalTime?: string | null): string {
   const cat = category.toUpperCase();
+  const lowerName = slotName.toLowerCase();
   const mealType = getMealTypeForSlot(cat, arrivalTime);
   const mealLabel = mealType ? mealType.toLowerCase().replaceAll('_', ' ') : '';
+  const looksLikeDiningOrBar =
+    /&\s*bar\b|\bbar\s*(?:&|and)\s*kitchen\b|\bkitchen\s*(?:&|and)\s*bar\b|\brestro\b|\bgastropub\b|\bpizza\b|\bdhaba\b|\blounge\b/i.test(lowerName);
+  const effectiveCat = cat === 'CAFE' && looksLikeDiningOrBar ? 'RESTAURANT' : cat;
   const descriptions: Record<string, string> = {
-    'CAFE': `Coffee and light bites at ${slotName} (${mealLabel || 'cafe stop'}) in ${zoneName}.`,
+    'CAFE': `Coffee and bites at ${slotName} (${mealLabel || 'cafe stop'}) in ${zoneName}.`,
     'RESTAURANT': `Sit-down ${mealLabel || 'meal'} at ${slotName} in ${zoneName}.`,
     'PARK': `Open-air walk around ${slotName} in ${zoneName}.`,
-    'MALL': `Browse shops and indoor hangout spots at ${slotName}.`,
-    'DESSERT': `Waffles, ice cream, or pastries at ${slotName}.`,
-    'ARCADE': `Multiplayer games and arcade challenges at ${slotName}.`,
+    'MALL': `Browse shops and hang out at ${slotName}.`,
+    'DESSERT': `Waffles, gelato, or dessert at ${slotName}.`,
+    'ARCADE': `Multiplayer arcade games at ${slotName}.`,
     'BOWLING': `Bowling lanes and group games at ${slotName}.`,
-    'ESCAPE_ROOM': `60-minute escape room session at ${slotName}.`,
+    'ESCAPE_ROOM': `60-minute escape room at ${slotName}.`,
     'MUSEUM': `Exhibits and galleries at ${slotName}.`,
-    'ART_GALLERY': `Gallery exhibits at ${slotName} in ${zoneName}.`,
-    'SPORTS': `Group sports and active play at ${slotName}.`,
+    'ART_GALLERY': `Gallery walk at ${slotName} in ${zoneName}.`,
+    'SPORTS': `Group sports session at ${slotName}.`,
     'MOVIE': `Film screening at ${slotName}.`,
     'POTTERY': `Guided pottery session at ${slotName}.`,
-    'WORKSHOP': `Hands-on group workshop at ${slotName}.`,
+    'WORKSHOP': `Hands-on workshop at ${slotName}.`,
     'PAINTING': `Guided painting session at ${slotName}.`,
     'COMEDY': `Live stand-up show at ${slotName}.`,
     'LIVE_MUSIC': `Live music set at ${slotName}.`,
   };
-  return descriptions[cat] || `${slotName} in ${zoneName}.`;
+  return descriptions[effectiveCat] || `${slotName} in ${zoneName}.`;
 }
 
 export async function buildFallbackItineraryDataForEval(
@@ -4522,7 +4526,14 @@ async function executePlanningEngine(
         return;
       }
 
-      const normalizedCategory = String(p.category ?? '').toUpperCase();
+      let normalizedCategory = String(p.category ?? '').toUpperCase();
+      if (
+        normalizedCategory === 'CAFE' &&
+        /&\s*bar\b|\bbar\s*(?:&|and)\s*kitchen\b|\bkitchen\s*(?:&|and)\s*bar\b|\brestro\b|\bgastropub\b|\btaproom\b|\bbrewery\b|\bdhaba\b|\blounge\b/i.test(String(p.name ?? '')) &&
+        !/\b(coffee\s*bar|espresso\s*bar|juice\s*bar|milkshake\s*bar|chai\s*bar|tea\s*bar)\b/i.test(String(p.name ?? ''))
+      ) {
+        normalizedCategory = 'RESTAURANT';
+      }
       if (ROLE_ONLY_PLACE_CATEGORIES.has(normalizedCategory) || !SELECTABLE_PLACE_CATEGORIES.has(normalizedCategory)) {
         logRejection(p.name, `Role-only or unsupported category "${p.category}"`);
         return;
@@ -4616,7 +4627,7 @@ async function executePlanningEngine(
       const candidateObj = {
         id: p.id,
         name: p.name,
-        category: p.category,
+        category: normalizedCategory,
         rating: p.rating ?? null,
         reviewCount: p.reviewCount ?? 0,
         lat: p.lat,
