@@ -482,6 +482,7 @@ async function getGroupDetails(request: Request, env: Env, groupId: string) {
       ...m,
       isPresent: (m.isPresent ?? 1) === 1 ? 1 : 0,
       budget: budgetRec ? budgetRec.max_budget : null,
+      travelIncluded: budgetRec ? (budgetRec.travel_included ?? 1) : 1,
     };
   });
 
@@ -2309,62 +2310,80 @@ async function discoverZonePlaces(db: D1Database, zoneName: string, lat: number,
         let mandatoryCost = 0;
         let optionalCostMin = 0;
         let optionalCostMax = 0;
+        const round25 = (n: number) => Math.max(0, Math.round(n / 25) * 25);
+        const isFixedBuffet = /\b(barbeque\s*nation|bbq\s*nation|absolute\s*barbec?u?es|ab'?s|sigree|global\s*fusion|pirates\s*of\s*grill|flechazo)\b/i.test(name);
+        const setFoodLeastComfort = (cMin: number, cMax: number) => {
+          if (isFixedBuffet) {
+            optionalCostMin = cMin;
+            optionalCostMax = Math.max(cMin, cMax);
+            return;
+          }
+          const maxOut = Math.max(cMax, Math.round(cMin * 1.15));
+          const least = isGastroBar && cMin >= 500
+            ? round25(Math.max(275, cMin * 0.52))
+            : cMin >= 1400
+              ? round25(Math.max(650, cMin * 0.55))
+              : cat === 'DESSERT'
+                ? round25(Math.max(60, cMin * 0.55))
+                : round25(Math.max(75, cMin * 0.55));
+          optionalCostMin = Math.min(least, cMin);
+          optionalCostMax = maxOut;
+        };
 
         const rangeStart = Number(item.priceRange?.startPrice?.units);
         const rangeEnd = Number(item.priceRange?.endPrice?.units);
         if (Number.isFinite(rangeStart) && rangeStart > 0 && ['CAFE', 'RESTAURANT', 'DESSERT'].includes(cat)) {
           mandatoryCost = 0;
-          optionalCostMin = Math.round(rangeStart);
-          optionalCostMax = Number.isFinite(rangeEnd) && rangeEnd >= rangeStart ? Math.round(rangeEnd) : Math.round(rangeStart * 1.45);
+          setFoodLeastComfort(Math.round(rangeStart), Number.isFinite(rangeEnd) && rangeEnd >= rangeStart ? Math.round(rangeEnd) : Math.round(rangeStart * 1.45));
         } else if (cat === 'CAFE') {
           mandatoryCost = 0;
-          if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 2800; }
-          else if (priceLevel === 3) { optionalCostMin = isGastroBar ? 950 : 600; optionalCostMax = isGastroBar ? 1550 : 950; }
-          else if (priceLevel === 2) { optionalCostMin = isGastroBar ? 750 : 350; optionalCostMax = isGastroBar ? 1200 : 650; }
-          else if (priceLevel === 1) { optionalCostMin = isGastroBar ? 550 : 200; optionalCostMax = isGastroBar ? 900 : 400; }
-          else { optionalCostMin = isGastroBar ? 800 : 300; optionalCostMax = isGastroBar ? 1350 : 600; }
+          if (priceLevel === 4) setFoodLeastComfort(1500, 2800);
+          else if (priceLevel === 3) setFoodLeastComfort(isGastroBar ? 950 : 600, isGastroBar ? 1550 : 950);
+          else if (priceLevel === 2) setFoodLeastComfort(isGastroBar ? 750 : 350, isGastroBar ? 1200 : 650);
+          else if (priceLevel === 1) setFoodLeastComfort(isGastroBar ? 550 : 200, isGastroBar ? 900 : 400);
+          else setFoodLeastComfort(isGastroBar ? 800 : 300, isGastroBar ? 1350 : 600);
         } else if (cat === 'RESTAURANT') {
           mandatoryCost = 0;
-          if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 2800; }
-          else if (priceLevel === 3) { optionalCostMin = isGastroBar ? 950 : 650; optionalCostMax = isGastroBar ? 1550 : 1050; }
-          else if (priceLevel === 2) { optionalCostMin = isGastroBar ? 750 : 450; optionalCostMax = isGastroBar ? 1200 : 850; }
-          else if (priceLevel === 1) { optionalCostMin = isGastroBar ? 550 : 250; optionalCostMax = isGastroBar ? 900 : 500; }
-          else { optionalCostMin = isGastroBar ? 800 : 400; optionalCostMax = isGastroBar ? 1350 : 850; }
+          if (priceLevel === 4) setFoodLeastComfort(1500, 2800);
+          else if (priceLevel === 3) setFoodLeastComfort(isGastroBar ? 950 : 650, isGastroBar ? 1550 : 1050);
+          else if (priceLevel === 2) setFoodLeastComfort(isGastroBar ? 750 : 450, isGastroBar ? 1200 : 850);
+          else if (priceLevel === 1) setFoodLeastComfort(isGastroBar ? 550 : 250, isGastroBar ? 900 : 500);
+          else setFoodLeastComfort(isGastroBar ? 800 : 400, isGastroBar ? 1350 : 850);
         } else if (cat === 'DESSERT') {
           mandatoryCost = 0;
-          if (priceLevel === 1) { optionalCostMin = 150; optionalCostMax = 300; }
-          else if (priceLevel === 2) { optionalCostMin = 250; optionalCostMax = 450; }
-          else if (priceLevel === 3) { optionalCostMin = 350; optionalCostMax = 650; }
-          else if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 2800; }
-          else { optionalCostMin = 180; optionalCostMax = 400; }
+          if (priceLevel === 1) setFoodLeastComfort(150, 300);
+          else if (priceLevel === 2) setFoodLeastComfort(250, 450);
+          else if (priceLevel === 3) setFoodLeastComfort(350, 650);
+          else if (priceLevel === 4) setFoodLeastComfort(1500, 2800);
+          else setFoodLeastComfort(180, 400);
         } else if (cat === 'BOWLING') {
-          mandatoryCost = 350;
-          optionalCostMin = 100;
+          mandatoryCost = 450;
+          optionalCostMin = 0;
           optionalCostMax = 400;
         } else if (cat === 'ARCADE') {
-          mandatoryCost = 300;
-          optionalCostMin = 100;
-          optionalCostMax = 500;
+          mandatoryCost = 200;
+          optionalCostMin = 0;
+          optionalCostMax = 450;
         } else if (cat === 'MUSEUM') {
           mandatoryCost = 150;
           optionalCostMin = 0;
-          optionalCostMax = 0;
+          optionalCostMax = 100;
         } else if (cat === 'MALL') {
           mandatoryCost = 0;
           optionalCostMin = 100;
-          optionalCostMax = 500;
+          optionalCostMax = 600;
         } else if (cat === 'PARK') {
           mandatoryCost = 0;
           optionalCostMin = 0;
           optionalCostMax = 0;
         } else if (cat === 'MOVIE') {
-          mandatoryCost = 300;
+          mandatoryCost = 280;
           optionalCostMin = 0;
-          optionalCostMax = 200;
+          optionalCostMax = 350;
         } else if (cat === 'SPORTS') {
-          mandatoryCost = 300;
-          optionalCostMin = 100;
-          optionalCostMax = 500;
+          mandatoryCost = 250;
+          optionalCostMin = 50;
+          optionalCostMax = 450;
         }
 
         const now = new Date().toISOString();

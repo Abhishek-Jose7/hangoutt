@@ -939,14 +939,14 @@ function scoreTemplateFit(meta: TemplateMeta, ctx: PlanningContext): number {
     if (overlap === 0) s -= 2;
   }
 
-  // Vibe fit
+  // Vibe fit (supports all 9 UI vibes including BUDGET and LUXURY)
   const vibes = new Set(ctx.vibes);
   if (vibes.has('CHILL')) {
     if (['CAFE_FIRST', 'SCENIC_FIRST'].includes(meta.family)) s += 1.5;
     if (meta.family === 'ACTIVITY_FIRST') s -= 1;
   }
   if (vibes.has('ADVENTUROUS') || vibes.has('COMPETITIVE')) {
-    if (meta.family === 'ACTIVITY_FIRST') s += 2;
+    if (meta.family === 'ACTIVITY_FIRST') s += 2.5;
   }
   if (vibes.has('FOODIE') && meta.family === 'CAFE_FIRST') s += 2;
   if (vibes.has('CULTURAL') && meta.family === 'CULTURE_FIRST') s += 2;
@@ -954,6 +954,13 @@ function scoreTemplateFit(meta: TemplateMeta, ctx: PlanningContext): number {
   if (vibes.has('ROMANTIC')) {
     if (['CAFE_FIRST', 'SCENIC_FIRST', 'CREATIVE_FIRST', 'CULTURE_FIRST'].includes(meta.family)) s += 2;
     if (meta.family === 'ACTIVITY_FIRST') s -= 1;
+  }
+  if (vibes.has('BUDGET')) {
+    if (['CAFE_FIRST', 'SCENIC_FIRST', 'CULTURE_FIRST'].includes(meta.family)) s += 1.5;
+    if (meta.family === 'ACTIVITY_FIRST' && !vibes.has('COMPETITIVE')) s -= 1;
+  }
+  if (vibes.has('LUXURY')) {
+    if (['CAFE_FIRST', 'ENTERTAINMENT_FIRST', 'CREATIVE_FIRST'].includes(meta.family)) s += 1.5;
   }
 
   return s;
@@ -1566,10 +1573,19 @@ function scoreArchetypeFit(a: Archetype, ctx: PlanningContext): number {
     if (overlap === 0) s -= 6;           // hard penalty when nothing matches
   }
 
-  // Vibe affinity
-  if (a.affinityVibes && ctx.vibes.length > 0) {
+  // Vibe affinity (cumulative across multiple selected mood chips + BUDGET/LUXURY signals)
+  if (ctx.vibes.length > 0) {
     const vibeSet = new Set(ctx.vibes);
-    if (a.affinityVibes.some(v => vibeSet.has(v))) s += 2;
+    if (a.affinityVibes) {
+      const hits = a.affinityVibes.filter(v => vibeSet.has(v)).length;
+      if (hits > 0) s += Math.min(4, hits * 1.5);
+    }
+    if (vibeSet.has('BUDGET') && ['CHILL_HANG', 'CULTURE_DAY', 'MORNING_CULTURE_TOUR', 'QUIET_DATE'].includes(a.key)) {
+      s += 2;
+    }
+    if (vibeSet.has('LUXURY') && ['NIGHTLIFE', 'FOODIE_ARC', 'INTIMATE_DATE', 'CREATIVE_EVENING_DATE'].includes(a.key)) {
+      s += 2.5;
+    }
   }
 
   // Intent alignment — the FIRST planning signal. An archetype that serves
@@ -3049,23 +3065,92 @@ export function _snapshotVenueUsage(): Record<string, number> {
   return Object.fromEntries(venueUsageCounter);
 }
 
+function scoreVibeVenueFit(place: any, vibes: string[], zoneLowestBudget: number): number {
+  if (!vibes || vibes.length === 0) return 0;
+  const vibeSet = new Set(vibes.map(v => String(v || '').toUpperCase()));
+  const cat = String(place.category || '').toUpperCase();
+  const leastCost = Number(place.estimatedCostPerHead ?? (Number(place.mandatoryCost ?? 0) + Number(place.optionalCostMin ?? 0)));
+  const comfortCost = Number(place.mandatoryCost ?? 0) + Math.max(Number(place.optionalCostMin ?? 0), Number(place.optionalCostMax ?? 0));
+  const ratingVal = Number(place.rating ?? 4.1);
+  const revCount = Number(place.reviewCount ?? 0);
+  const isFood = ['CAFE', 'RESTAURANT', 'DESSERT', 'FOOD_STOP'].includes(cat);
+  const isRelaxedOutdoors = ['PARK', 'ART_GALLERY'].includes(cat);
+  const isEnergetic = ['ARCADE', 'BOWLING', 'ESCAPE_ROOM', 'SPORTS'].includes(cat);
+  let adj = 0;
+
+  if (vibeSet.has('ROMANTIC')) {
+    const dateScore = Number(place.dateSuitability ?? 0.5);
+    const convoScore = Number(place.conversation ?? 0.5);
+    if (cat === 'CAFE' || cat === 'RESTAURANT' || cat === 'PARK' || cat === 'ART_GALLERY' || cat === 'POTTERY') {
+      adj += 0.08 + Math.max(0, dateScore - 0.5) * 0.16 + Math.max(0, convoScore - 0.5) * 0.08;
+    } else if (cat === 'MALL' || (isEnergetic && !vibeSet.has('COMPETITIVE') && !vibeSet.has('ADVENTUROUS'))) {
+      adj -= 0.10;
+    }
+  }
+  if (vibeSet.has('CHILL')) {
+    if (cat === 'CAFE' || isRelaxedOutdoors || cat === 'DESSERT') adj += 0.12;
+    else if (isEnergetic && !vibeSet.has('COMPETITIVE') && !vibeSet.has('ADVENTUROUS')) adj -= 0.08;
+  }
+  if (vibeSet.has('FOODIE')) {
+    if (isFood) adj += ratingVal >= 4.2 && revCount >= 30 ? 0.16 : 0.10;
+    else if (cat === 'MALL') adj -= 0.08;
+  }
+  if (vibeSet.has('CREATIVE')) {
+    if (['POTTERY', 'WORKSHOP', 'PAINTING', 'ART_GALLERY'].includes(cat)) adj += 0.20;
+    else if (cat === 'MUSEUM' || cat === 'CAFE') adj += 0.05;
+  }
+  if (vibeSet.has('CULTURAL')) {
+    if (['MUSEUM', 'ART_GALLERY', 'PARK'].includes(cat)) adj += 0.18;
+  }
+  if (vibeSet.has('COMPETITIVE') || vibeSet.has('ADVENTUROUS')) {
+    if (['BOWLING', 'ESCAPE_ROOM', 'ARCADE', 'SPORTS', 'COMEDY', 'LIVE_MUSIC'].includes(cat)) adj += 0.20;
+  }
+  if (vibeSet.has('BUDGET')) {
+    if (leastCost <= Math.max(250, zoneLowestBudget * 0.5)) adj += 0.16;
+    else if (leastCost > zoneLowestBudget * 0.75) adj -= 0.12;
+  }
+  if (vibeSet.has('LUXURY')) {
+    if (comfortCost >= Math.max(700, zoneLowestBudget * 0.40) && !isRelaxedOutdoors) adj += 0.20;
+    else if (comfortCost <= 400 && isFood) adj -= 0.14;
+  }
+
+  return Math.max(-0.25, Math.min(0.35, adj));
+}
+
 function scorePlaceCandidateRefactored(
   place: any,
   groupType: string,
   zoneLowestBudget: number,
   avgMemberCoords: LatLng,
   metrics: any,
-  lastVerified: string
+  lastVerified: string,
+  vibes: string[] = []
 ) {
   const weights = CATEGORY_WEIGHTS[groupType.toUpperCase()] || CATEGORY_WEIGHTS.CUSTOM;
   const weight = weights[place.category.toUpperCase()] || 5;
   const categoryMatch = weight / 10.0;
 
+  const leastCost = Number(place.estimatedCostPerHead ?? 0);
+  const comfortCost = Number(place.mandatoryCost ?? 0) + Math.max(Number(place.optionalCostMin ?? 0), Number(place.optionalCostMax ?? 0));
+  const vibeSetUpper = new Set((vibes || []).map(v => String(v || '').toUpperCase()));
+
   let budgetMatch = 0.0;
-  if (place.estimatedCostPerHead <= zoneLowestBudget) {
-    budgetMatch = 1.0;
+  if (vibeSetUpper.has('LUXURY') && zoneLowestBudget >= 900) {
+    if (leastCost <= zoneLowestBudget) {
+      const utilization = Math.min(1.0, comfortCost / Math.max(1000, zoneLowestBudget * 0.75));
+      budgetMatch = 0.55 + 0.45 * utilization;
+    } else {
+      budgetMatch = Math.max(0.0, 1.0 - (leastCost - zoneLowestBudget) / 1000);
+    }
+  } else if (leastCost <= zoneLowestBudget) {
+    // Allow any venue whose realistic least spend fits budget cleanly (>= 0.78),
+    // gently breaking ties toward places where comfortable spend also has headroom.
+    const headroomRatio = comfortCost <= zoneLowestBudget
+      ? 1.0
+      : Math.max(0.0, (zoneLowestBudget - leastCost) / Math.max(150, comfortCost - leastCost));
+    budgetMatch = 0.78 + 0.22 * headroomRatio;
   } else {
-    budgetMatch = Math.max(0.0, 1.0 - (place.estimatedCostPerHead - zoneLowestBudget) / 1000);
+    budgetMatch = Math.max(0.0, 1.0 - (leastCost - zoneLowestBudget) / 1000);
   }
 
   const ratingValue = place.rating == null || Number(place.rating) <= 0 ? null : Number(place.rating);
@@ -3148,6 +3233,8 @@ function scorePlaceCandidateRefactored(
     0.15 * popularityComponent +
     0.08 * travelFairness +
     0.02 * freshness;
+
+  score += scoreVibeVenueFit(place, vibes, zoneLowestBudget);
 
   // Apply direct penalty to chain places to prioritize local favorites
   if (isChain) {
@@ -3281,6 +3368,8 @@ interface PlanScoringContext {
   preferredCategories: string[]; // uppercase
   zoneLowestBudget: number;
   outingHour?: number; // 24h clock, integer hour
+  vibes?: string[];
+  budgetIncludesTravel?: boolean;
 }
 
 // Anchor = a category that can BE an outing on its own. Everything else is
@@ -3393,13 +3482,18 @@ function validatePlanCandidate(
     requiredPreferences: string[];
     outingHour?: number;
     budget?: number;
+    budgetIncludesTravel?: boolean;
   },
   disabled: Set<ConstraintName> = new Set()
 ): ValidationResult {
   const violations: ConstraintName[] = [];
 
   if (!disabled.has('BUDGET_HARD_CEILING') && typeof ctx.budget === 'number' && ctx.budget > 0) {
-    const cost = plan.totalEstimatedCostPerHead ?? 0;
+    const venueOnlyCost = (plan.slots ?? []).reduce(
+      (sum: number, s: any) => sum + Number(s.mandatoryCost ?? 0) + Number(s.optionalCostMin ?? 0),
+      0
+    );
+    const cost = ctx.budgetIncludesTravel === false ? venueOnlyCost : (plan.totalEstimatedCostPerHead ?? venueOnlyCost);
     if (cost > ctx.budget * BUDGET_HARD_CEILING_MULTIPLIER) {
       violations.push('BUDGET_HARD_CEILING');
     }
@@ -3438,7 +3532,7 @@ function validatePlanCandidate(
  */
 function filterValidCandidates(
   candidates: any[],
-  ctx: { requiredPreferences: string[]; outingHour?: number; budget?: number },
+  ctx: { requiredPreferences: string[]; outingHour?: number; budget?: number; budgetIncludesTravel?: boolean },
   minSurvivors = 2
 ): { valid: any[]; enforcedConstraints: ConstraintName[]; relaxedConstraints: ConstraintName[] } {
   const disabled = new Set<ConstraintName>();
@@ -3608,8 +3702,9 @@ function scorePlanCandidate(plan: any, ctx: PlanScoringContext): number {
   const avgTravel = plan.avgTotalTime ?? plan.avgCabTime ?? 30;
   const travelScore = Math.max(0.3, Math.min(1, 1 - avgTravel / 120));
 
-  const cost = plan.totalEstimatedCostPerHead ?? 0;
-  const budget = Math.max(500, ctx.zoneLowestBudget || 1500);
+  const rawVenueCost = slots.reduce((s: number, sl: any) => s + Number(sl.mandatoryCost ?? 0) + Number(sl.optionalCostMin ?? 0), 0);
+  const cost = ctx.budgetIncludesTravel === false ? rawVenueCost : (plan.totalEstimatedCostPerHead ?? rawVenueCost);
+  const budget = Math.max(150, ctx.zoneLowestBudget || 1500);
   const overBudget = cost > budget;
   const budgetScore = overBudget ? Math.max(0, 1 - (cost - budget) / budget) : 1;
   // Hard budget floor: any plan that exceeds budget eats a fixed penalty on
@@ -3642,6 +3737,22 @@ function scorePlanCandidate(plan: any, ctx: PlanScoringContext): number {
     return sum + getVenueUsagePenalty(id ? String(id) : '');
   }, 0);
 
+  const vibeSet = new Set((ctx.vibes ?? []).map(v => String(v || '').toUpperCase()));
+  let vibeFitBonus = 0;
+  if (vibeSet.size > 0) {
+    if (vibeSet.has('BUDGET') && !overBudget) vibeFitBonus += Math.max(0, (budget - cost) / Math.max(200, budget)) * 0.14;
+    if (vibeSet.has('LUXURY')) {
+      const comfortSum = slots.reduce((s: number, sl: any) => s + Number(sl.mandatoryCost ?? 0) + Math.max(Number(sl.optionalCostMin ?? 0), Number(sl.optionalCostMax ?? 0)), 0);
+      if (comfortSum >= budget * 0.45) vibeFitBonus += 0.12;
+    }
+    if (vibeSet.has('ROMANTIC') && cats.some((c: string) => ['CAFE', 'RESTAURANT', 'PARK', 'ART_GALLERY', 'POTTERY'].includes(c))) vibeFitBonus += 0.06;
+    if (vibeSet.has('FOODIE') && hasFood) vibeFitBonus += 0.06;
+    if (vibeSet.has('CHILL') && cats.some((c: string) => ['CAFE', 'PARK', 'ART_GALLERY', 'DESSERT'].includes(c))) vibeFitBonus += 0.06;
+    if (vibeSet.has('CREATIVE') && cats.some((c: string) => ['POTTERY', 'WORKSHOP', 'PAINTING', 'ART_GALLERY'].includes(c))) vibeFitBonus += 0.10;
+    if (vibeSet.has('CULTURAL') && cats.some((c: string) => ['MUSEUM', 'ART_GALLERY', 'PARK'].includes(c))) vibeFitBonus += 0.10;
+    if ((vibeSet.has('COMPETITIVE') || vibeSet.has('ADVENTUROUS')) && cats.some((c: string) => ['BOWLING', 'ESCAPE_ROOM', 'ARCADE', 'SPORTS', 'COMEDY', 'LIVE_MUSIC'].includes(c))) vibeFitBonus += 0.10;
+  }
+
   // New weighting reflects that a memorable place beats saving 4min travel.
   // Prefs 0.25, Travel 0.22, Quality 0.18, Budget 0.15, Flow 0.10, Diversity 0.10.
   const composite =
@@ -3652,7 +3763,7 @@ function scorePlanCandidate(plan: any, ctx: PlanScoringContext): number {
     0.10 * flowScore +
     0.10 * catDiversityScore;
 
-  let score = composite - 0.15 * Math.min(1, repetitionPenalty) - budgetHardPenalty;
+  let score = composite + vibeFitBonus - 0.15 * Math.min(1, repetitionPenalty) - budgetHardPenalty;
 
   // Penalize legs > 2.0 km between consecutive stops for tighter mental locality
   for (let i = 0; i < slots.length - 1; i++) {
@@ -4316,11 +4427,13 @@ async function executePlanningEngine(
 
       const budgetRecord = budgetsList.find(b => b.userId === m.userId);
       // Fall back to the engine's lowestBudget param (from presentBudgetSummary.min) when DB
-      // has no record â€” avoids defaulting to 2000 for synthetic/eval groups.
+      // has no record — avoids defaulting to 2000 for synthetic/eval groups.
       const maxBudget = budgetRecord ? budgetRecord.maxBudget : (lowestBudget > 0 ? lowestBudget : 2000);
-      const travelIncluded = budgetRecord ? budgetRecord.travelIncluded : 1;
+      const memberTi = budgetRecord
+        ? budgetRecord.travelIncluded
+        : (typeof m.travelIncluded === 'boolean' ? (m.travelIncluded ? 1 : 0) : (typeof m.travelIncluded === 'number' ? m.travelIncluded : 1));
 
-      const availableBudget = travelIncluded === 1 ? maxBudget - travelCost : maxBudget;
+      const availableBudget = memberTi === 1 ? maxBudget - travelCost : maxBudget;
 
       return {
         userId: m.userId,
@@ -4329,7 +4442,7 @@ async function executePlanningEngine(
       };
     });
 
-    const zoneLowestBudget = Math.max(500, Math.min(...memberAvailableBudgets.map(m => m.availableBudget)));
+    const zoneLowestBudget = Math.max(150, Math.min(...memberAvailableBudgets.map(m => m.availableBudget)));
 
     const radiusKm = (zone as any).radiusKm ?? 6.0;
     const latDiff = radiusKm / 111.0;
@@ -4743,8 +4856,8 @@ async function executePlanningEngine(
       }
 
       const effectiveBudget = isCheaper ? zoneLowestBudget * 0.8 : zoneLowestBudget;
-      // Allow standout single-stop venues / anchors up to 105% of budget (checked cleanly against BUDGET_HARD_CEILING_MULTIPLIER later)
-      const perSlotCap = Math.max(300, Math.floor(effectiveBudget * 1.05));
+      // Allow standout single-stop venues / anchors up to 110% of remaining budget
+      const perSlotCap = Math.max(200, Math.floor(effectiveBudget * 1.10));
       if (c.estimatedCostPerHead > perSlotCap && !c.isFallback && !c.isZoneCurated) {
         logRejection(c.name, `REJECTED | Reason: Budget (cost â‚¹${c.estimatedCostPerHead} exceeds per-slot cap â‚¹${perSlotCap})`);
         return false;
@@ -4801,7 +4914,8 @@ async function executePlanningEngine(
         zoneLowestBudget,
         avgMemberCoords,
         metricsRecord,
-        (c as any).lastVerified
+        (c as any).lastVerified,
+        activeVibes
       );
       const randomOffset = (Math.random() - 0.5) * 0.15;
       const score = baseScore + randomOffset;
@@ -5197,14 +5311,27 @@ async function executePlanningEngine(
       const startMinutes = parseClockMinutes(groupData.outingTime || '17:30') ?? 17 * 60 + 30;
       const lateEveningStart = startMinutes >= 20 * 60 + 30;
       const earlyDayStart = startMinutes < 15 * 60 + 30;
-      const stopSchedule = lateEveningStart
-        ? [2, 3, 2, 3]
-        : earlyDayStart
-          ? [3, 4, 3, 2]
-          : [3, 4, 2, 3];
+      // Dynamic budget + mood driven stop count:
+      // - Tight budget (<=₹500 remaining, or BUDGET vibe <=₹850): focus on 1-2 quality stops
+      // - Moderate budget (<=₹850): 1-2 balanced stops (often free scenic/gallery + standout cafe/meal)
+      // - Standard/High budget: 2-4 full itinerary stops scaled by time & LUXURY mood
+      const effBudget = zoneData.zoneLowestBudget;
+      const vibesUpperSet = new Set(planningContext.vibes);
+      const hasBudgetVibe = vibesUpperSet.has('BUDGET');
+      const hasLuxuryVibe = vibesUpperSet.has('LUXURY');
+      const stopSchedule =
+        effBudget <= 500 || (hasBudgetVibe && effBudget <= 850)
+          ? [1, 2, 1, 2]
+          : effBudget <= 850
+            ? [2, 2, 1, 2]
+            : lateEveningStart
+              ? [2, 3, 2, 2]
+              : effBudget >= 1800 || (hasLuxuryVibe && effBudget >= 1300)
+                ? (earlyDayStart ? [3, 4, 3, 3] : [3, 4, 2, 3])
+                : (earlyDayStart ? [2, 3, 3, 2] : [2, 3, 2, 3]);
       let desiredStops = stopSchedule[(i + tierIdx + (seed !== undefined ? Math.abs(seed) : 0)) % stopSchedule.length];
       if (budgetTier === 'TRAVEL_FRIENDLY' && desiredStops === 4) desiredStops = 3;
-      if (budgetTier === 'EXPERIENCE_FIRST' && desiredStops === 2 && !lateEveningStart) desiredStops = 3;
+      if (budgetTier === 'EXPERIENCE_FIRST' && desiredStops === 2 && !lateEveningStart && effBudget > 850) desiredStops = 3;
       if (activeArch?.slotCount === 2 && i % 3 === 0) desiredStops = 2;
 
       let remainingBudget = zoneData.zoneLowestBudget;
@@ -5222,46 +5349,60 @@ async function executePlanningEngine(
       const activityCatList = ['ARCADE', 'BOWLING', 'ESCAPE_ROOM', 'POTTERY', 'ART_GALLERY', 'MUSEUM', 'MALL', 'PARK', 'SPORTS', 'LIVE_MUSIC', 'COMEDY'];
       const isActivityCat = (c: string) => activityCatList.includes(String(c || '').toUpperCase());
       const isFoodOnlyCat = (c: string) => ['CAFE', 'RESTAURANT', 'DESSERT'].includes(String(c || '').toUpperCase());
+      const wantsCalmMood =
+        (vibesUpperSet.has('ROMANTIC') || vibesUpperSet.has('CHILL')) &&
+        !vibesUpperSet.has('COMPETITIVE') &&
+        !vibesUpperSet.has('ADVENTUROUS') &&
+        !isMoreActivities;
+      const moodActivityCats = wantsCalmMood
+        ? ['PARK', 'ART_GALLERY', 'POTTERY', 'MUSEUM', 'LIVE_MUSIC', 'COMEDY', 'BOWLING']
+        : vibesUpperSet.has('CREATIVE') && !vibesUpperSet.has('COMPETITIVE')
+          ? ['POTTERY', 'ART_GALLERY', 'MUSEUM', 'PARK', 'CAFE']
+          : vibesUpperSet.has('CULTURAL') && !vibesUpperSet.has('COMPETITIVE')
+            ? ['MUSEUM', 'ART_GALLERY', 'PARK', 'LIVE_MUSIC', 'COMEDY']
+            : activityCatList;
 
-      // Focused 1-stop outing: when user has a modest budget (or solo outing), or
-      // remaining budget after an anchor venue is tight (< ₹300), prefer 1 strong
-      // venue rather than padding with a cheap filler cafe before dinner.
+      // Focused 1-stop outing: when user has a modest/tight budget (or solo outing), or
+      // remaining budget after an anchor venue is tight (< ₹160), prefer 1 substantial
+      // anchor venue rather than padding with expensive or ill-matched filler.
       const slot1Cost = getMandatoryCost(slot1Place) + getOptionalCostMin(slot1Place);
       const preferFocusedSingleStop =
         plannedPlaces.length === 1 &&
         isFoodOnlyCat(slot1Place.category) &&
         !isMoreFood &&
         (
-          remainingBudget < 200 ||
-          (zoneData.zoneLowestBudget <= 1200 && slot1Cost >= zoneData.zoneLowestBudget * 0.55 && i % 3 === 1) ||
+          (desiredStops === 1 && (slot1Cost >= 200 || effBudget <= 380)) ||
+          remainingBudget < 160 ||
+          (zoneData.zoneLowestBudget <= 1200 && slot1Cost >= zoneData.zoneLowestBudget * 0.58 && i % 2 === 1) ||
           (presentMembers.length === 1 && i % 4 === 1 && slot1Cost >= 450)
         );
 
       let slot2Place: PlaceCandidate | null = null;
-      // Avoid two food stops back-to-back (e.g. Cafe -> Restaurant or Cafe -> Dessert) when an open activity exists,
-      // unless the user asked for More Food or on rare 1-in-4 culinary variants.
+      // Avoid two food stops back-to-back when a mood-matched activity exists,
+      // unless user selected FOODIE / More Food or rare culinary variant.
       const shouldInsertActivityInSlot2 =
         !isMoreFood &&
         !isActivityCat(slot1Place.category) &&
         !slot2IsActivity &&
-        i % 4 !== 3;
+        i % 4 !== 3 &&
+        (!vibesUpperSet.has('FOODIE') || i % 2 === 0);
       if (shouldInsertActivityInSlot2) {
         slot2Place = selectPlaceForSlot(
-          activityCatList.filter(cat => !selectedPlanCats.has(cat)),
+          moodActivityCats.filter(cat => !selectedPlanCats.has(cat)),
           true,
           remainingBudget
         );
       }
       if (!slot2Place && !preferFocusedSingleStop) {
         const candidateSlot2 = selectPlaceForSlot(slot2Cats, slot2IsActivity, remainingBudget);
-        // Never append a second food spot if slot1 was already food and remaining budget is tight (<320)
-        // unless explicit "more_food" — keep the cleaner single-stop cafe/restaurant instead!
+        // Never append a second food spot if remaining budget is too tight (<200) unless FOODIE / More Food
         const avoidsFillerFoodStack =
           candidateSlot2 &&
           isFoodOnlyCat(slot1Place.category) &&
           isFoodOnlyCat(candidateSlot2.category) &&
           !isMoreFood &&
-          (remainingBudget < 320 || zoneData.zoneLowestBudget <= 1050);
+          !vibesUpperSet.has('FOODIE') &&
+          (remainingBudget < 200 || zoneData.zoneLowestBudget <= 900);
         if (!avoidsFillerFoodStack) {
           slot2Place = candidateSlot2;
         }
@@ -5289,10 +5430,10 @@ async function executePlanningEngine(
       let slot3Place: PlaceCandidate | null = null;
       if (desiredStops >= 3 && slot2Place) {
         const hasActivityAlready = plannedPlaces.some(p => isActivityCat(p.category));
-        // Avoid stacking 3 food/drink stops when an open local activity exists in the zone
+        // Avoid stacking 3 food/drink stops when an open mood-matched activity exists in the zone
         if (!hasActivityAlready && !isMoreFood) {
           slot3Place = selectPlaceForSlot(
-            activityCatList.filter(cat => !selectedPlanCats.has(cat)),
+            moodActivityCats.filter(cat => !selectedPlanCats.has(cat)),
             true,
             remainingBudget
           );
@@ -5683,12 +5824,21 @@ async function executePlanningEngine(
   const outingHourMatch = (groupData.outingTime ?? '').match(/^(\d{1,2}):(\d{2})/);
   const outingHour = outingHourMatch ? parseInt(outingHourMatch[1], 10) : undefined;
 
+  const budgetIncludesTravel = presentMembers.some((m: any) => {
+    const budgetRec = budgetsList.find((b: any) => b.userId === m.userId);
+    if (budgetRec) return budgetRec.travelIncluded !== 0;
+    if (typeof m.travelIncluded === 'boolean') return m.travelIncluded;
+    if (typeof m.travelIncluded === 'number') return m.travelIncluded !== 0;
+    return true;
+  });
+
   // Stage 5: constraint system. Filter DRAFT candidates first — invalid
   // plans never reach the scorer or clusterer.
   const validationCtx = {
     requiredPreferences: planningContext.requiredPreferences,
     outingHour,
     budget: lowestBudget && lowestBudget > 0 ? lowestBudget : undefined,
+    budgetIncludesTravel,
   };
   const {
     valid: validCandidates,
@@ -5703,6 +5853,8 @@ async function executePlanningEngine(
     preferredCategories: (preferredCategories || []).map(c => c.toUpperCase()),
     zoneLowestBudget: lowestBudget || 1500,
     outingHour,
+    vibes: planningContext.vibes,
+    budgetIncludesTravel,
   };
   validCandidates.forEach(p => {
     p.planLevelScore = scorePlanCandidate(p, scoringCtx);
@@ -5900,6 +6052,43 @@ async function peekCacheInputs(
   } catch (err: any) {
     console.warn('[peekCacheInputs] failed:', err?.message ?? err);
     return null;
+  }
+}
+
+export async function resolveAndValidateMemberLocations(presentLocations: any[]): Promise<void> {
+  for (const loc of presentLocations) {
+    const nameStr = String(loc.locationName || '').trim();
+    const isStaleDadar =
+      Math.abs(Number(loc.lat) - 19.0178) < 0.0005 &&
+      Math.abs(Number(loc.lng) - 72.8478) < 0.0005 &&
+      nameStr.length > 0 &&
+      !/dadar/i.test(nameStr);
+    const isGenericMumbaiFallback =
+      Math.abs(Number(loc.lat) - 19.0760) < 0.0005 &&
+      Math.abs(Number(loc.lng) - 72.8777) < 0.0005 &&
+      nameStr.length > 0 &&
+      !/^mumbai(\s*,\s*(maharashtra|india))*$/i.test(nameStr);
+    const isOutOfBounds = !validateCoordinates(loc.lat, loc.lng);
+    const isRawCoordName = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(nameStr);
+
+    if ((isStaleDadar || isGenericMumbaiFallback || isOutOfBounds) && nameStr.length > 0 && !isRawCoordName) {
+      try {
+        const fixed = await geocodeAddress(nameStr);
+        if (validateCoordinates(fixed.lat, fixed.lng)) {
+          console.warn(
+            `[PLANNER] Self-healed member coords for "${nameStr}" from (${loc.lat}, ${loc.lng}) -> (${fixed.lat}, ${fixed.lng})`
+          );
+          loc.lat = fixed.lat;
+          loc.lng = fixed.lng;
+        }
+      } catch { }
+    }
+
+    if (!validateCoordinates(loc.lat, loc.lng)) {
+      throw new ValidationError(
+        `Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai Metropolitan Region (MMR). Please re-enter a valid location.`
+      );
+    }
   }
 }
 
@@ -6192,29 +6381,8 @@ export const plannerService = {
         }
       }
 
-      // Self-heal stale Dadar fallback coordinates stored in older lobby rows.
-      for (const loc of presentLocations) {
-        const isStaleDadar =
-          Math.abs(Number(loc.lat) - 19.0178) < 0.0005 &&
-          Math.abs(Number(loc.lng) - 72.8478) < 0.0005 &&
-          loc.locationName &&
-          !/dadar/i.test(String(loc.locationName));
-        if (isStaleDadar) {
-          try {
-            const fixed = await geocodeAddress(String(loc.locationName));
-            console.warn(`[PLANNER] Self-healed stale Dadar coords for "${loc.locationName}" -> (${fixed.lat}, ${fixed.lng})`);
-            loc.lat = fixed.lat;
-            loc.lng = fixed.lng;
-          } catch { }
-        }
-      }
-
-      // Reject invalid coordinates instead of snapping
-      for (const loc of presentLocations) {
-        if (!validateCoordinates(loc.lat, loc.lng)) {
-          throw new ValidationError(`Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai Metropolitan Region (MMR). Please re-enter a valid location.`);
-        }
-      }
+      // Self-heal stale fallback or legacy out-of-MMR coordinates when locationName resolves in MMR.
+      await resolveAndValidateMemberLocations(presentLocations);
 
       const minBudget = budgetSummary.min || 1000;
       const avgBudget = budgetSummary.avg || 2000;
@@ -6572,29 +6740,8 @@ export const plannerService = {
       }
     }
 
-    // Self-heal stale Dadar fallback coordinates stored in older local lobby rows.
-    for (const loc of presentLocations) {
-      const isStaleDadar =
-        Math.abs(Number(loc.lat) - 19.0178) < 0.0005 &&
-        Math.abs(Number(loc.lng) - 72.8478) < 0.0005 &&
-        loc.locationName &&
-        !/dadar/i.test(String(loc.locationName));
-      if (isStaleDadar) {
-        try {
-          const fixed = await geocodeAddress(String(loc.locationName));
-          console.warn(`[PLANNER-LOCAL] Self-healed stale Dadar coords for "${loc.locationName}" -> (${fixed.lat}, ${fixed.lng})`);
-          loc.lat = fixed.lat;
-          loc.lng = fixed.lng;
-        } catch { }
-      }
-    }
-
-    // Reject invalid coordinates instead of snapping
-    for (const loc of presentLocations) {
-      if (!validateCoordinates(loc.lat, loc.lng)) {
-        throw new ValidationError(`Member location "${loc.locationName || 'Unknown'}" has coordinates (${loc.lat}, ${loc.lng}) which are outside the supported Mumbai Metropolitan Region (MMR). Please re-enter a valid location.`);
-      }
-    }
+    // Self-heal stale fallback or legacy out-of-MMR coordinates when locationName resolves in MMR.
+    await resolveAndValidateMemberLocations(presentLocations);
 
     // 6. Fetch budgets list (fallback to default 2000 if none)
     const budgetsList = await budgetRepository.getGroupBudgets(groupId);

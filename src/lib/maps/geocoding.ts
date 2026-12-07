@@ -88,8 +88,20 @@ const EXTRA_MUMBAI_HUBS: Array<{ keyword: string; lat: number; lng: number; form
   { keyword: 'mumbai', lat: 19.0760, lng: 72.8777, formattedAddress: 'Mumbai, Maharashtra, India' },
 ];
 
-type LookupEntry = { keyword: string; lat: number; lng: number; formattedAddress: string };
+type LookupEntry = { keyword: string; lat: number; lng: number; formattedAddress: string; isBroadCity: boolean };
 let cachedLookupEntries: LookupEntry[] | null = null;
+
+const BROAD_CITY_KEYWORDS = new Set([
+  'mumbai',
+  'navi mumbai',
+  'thane',
+  'vasai-virar',
+  'vasai virar',
+  'kalyan-dombivli',
+  'kalyan dombivli',
+  'mira-bhayandar',
+  'mira bhayandar',
+]);
 
 function getLookupEntries(): LookupEntry[] {
   if (cachedLookupEntries) return cachedLookupEntries;
@@ -97,7 +109,7 @@ function getLookupEntries(): LookupEntry[] {
   const add = (keyword: string, lat: number, lng: number, formattedAddress: string) => {
     const key = keyword.trim().toLowerCase();
     if (key.length >= 2 && !entries.has(key)) {
-      entries.set(key, { keyword: key, lat, lng, formattedAddress });
+      entries.set(key, { keyword: key, lat, lng, formattedAddress, isBroadCity: BROAD_CITY_KEYWORDS.has(key) });
     }
   };
 
@@ -117,8 +129,12 @@ function getLookupEntries(): LookupEntry[] {
     add(shortName, station.lat, station.lng, `${shortName}, Maharashtra, India`);
   }
 
-  // Match longest place name first so e.g. "lower parel" beats "parel" and "navi mumbai" beats "mumbai".
-  cachedLookupEntries = Array.from(entries.values()).sort((a, b) => b.keyword.length - a.keyword.length);
+  // Match specific neighbourhoods/stations BEFORE broad city umbrellas ("Khar, Mumbai" -> Khar,
+  // "Seawoods, Navi Mumbai" -> Seawoods), and within each tier match longest keyword first.
+  cachedLookupEntries = Array.from(entries.values()).sort((a, b) => {
+    if (a.isBroadCity !== b.isBroadCity) return a.isBroadCity ? 1 : -1;
+    return b.keyword.length - a.keyword.length;
+  });
   return cachedLookupEntries;
 }
 

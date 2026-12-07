@@ -26,8 +26,6 @@ export function HangoutLogo({
         ? 'text-[26px] sm:text-[30px]'
         : 'text-[18px]';
 
-  const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
-
   return (
     <span className={cn('inline-flex items-center gap-2.5 group select-none', className)}>
       <span
@@ -44,22 +42,22 @@ export function HangoutLogo({
           aria-hidden="true"
         >
           <defs>
-            <radialGradient id={`bg_${uid}`} cx="50%" cy="20%" r="80%">
+            <radialGradient id="hangout-logo-bg" cx="50%" cy="20%" r="80%">
               <stop offset="0%" stopColor="#261018" />
               <stop offset="65%" stopColor="#101014" />
               <stop offset="100%" stopColor="#08080A" />
             </radialGradient>
-            <linearGradient id={`pin_${uid}`} x1="16" y1="10" x2="48" y2="56" gradientUnits="userSpaceOnUse">
+            <linearGradient id="hangout-logo-pin" x1="16" y1="10" x2="48" y2="56" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#FF526D" />
               <stop offset="55%" stopColor="#DC143C" />
               <stop offset="100%" stopColor="#930A25" />
             </linearGradient>
           </defs>
-          <rect width="64" height="64" fill={`url(#bg_${uid})`} />
+          <rect width="64" height="64" fill="url(#hangout-logo-bg)" />
           {/* Crimson map pinpoint silhouette */}
           <path
             d="M32 9C20.4 9 11 18.2 11 29.5C11 43.1 26.8 53.3 30.8 55.9C31.5 56.4 32.5 56.4 33.2 55.9C37.2 53.3 53 43.1 53 29.5C53 18.2 43.6 9 32 9Z"
-            fill={`url(#pin_${uid})`}
+            fill="url(#hangout-logo-pin)"
           />
           <path
             d="M32 10.2C21.1 10.2 12.2 18.8 12.2 29.5C12.2 42 26.7 51.6 31.4 54.8C31.8 55 32.2 55 32.6 54.8C37.3 51.6 51.8 42 51.8 29.5C51.8 18.8 42.9 10.2 32 10.2Z"

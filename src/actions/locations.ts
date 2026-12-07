@@ -5,7 +5,7 @@ import { apiResponse } from '@/lib/utils/apiResponse';
 import { ValidationError } from '@/lib/errors';
 import { revalidatePath } from 'next/cache';
 import { ActionResponse } from '@/lib/types/api.types';
-import { geocodeAddress, reverseGeocode } from '@/lib/maps/geocoding';
+import { geocodeAddress, isWithinMumbaiRegion, reverseGeocode } from '@/lib/maps/geocoding';
 import { getCurrentApiUser, hangoutApi, isHangoutApiConfigured } from '@/lib/cloudflare/hangoutApi';
 
 export async function saveLocation(rawInput: unknown): ActionResponse<any> {
@@ -19,25 +19,44 @@ export async function saveLocation(rawInput: unknown): ActionResponse<any> {
     let { lat, lng } = parsed.data;
     let resolvedLocationName = locationName;
 
-    // Prevent default Dadar fallback coordinates (19.0178, 72.8478) from overriding typed locality names like "virar"
-    const isDadarDefault =
-      lat !== undefined &&
-      lat !== null &&
-      lng !== undefined &&
-      lng !== null &&
-      Math.abs(lat - 19.0178) < 0.0003 &&
-      Math.abs(lng - 72.8478) < 0.0003 &&
-      typeof resolvedLocationName === 'string' &&
-      resolvedLocationName.trim().length > 0 &&
-      !/dadar/i.test(resolvedLocationName);
+    const trimmedName = typeof resolvedLocationName === 'string' ? resolvedLocationName.trim() : '';
+    const hasCoords = lat !== undefined && lat !== null && lng !== undefined && lng !== null;
 
-    if (resolvedLocationName && (lat === undefined || lat === null || lng === undefined || lng === null || isDadarDefault)) {
-      const geocoded = await geocodeAddress(resolvedLocationName);
+    // Prevent legacy Dadar / generic Mumbai defaults or stale out-of-MMR coords (e.g. 12.9348, 77.6189)
+    // from overriding a valid typed MMR locality name such as "Borivali, Mumbai" or "Virar".
+    const isDadarDefault =
+      hasCoords &&
+      Math.abs(lat! - 19.0178) < 0.0005 &&
+      Math.abs(lng! - 72.8478) < 0.0005 &&
+      trimmedName.length > 0 &&
+      !/dadar/i.test(trimmedName);
+
+    const isMumbaiGenericDefault =
+      hasCoords &&
+      Math.abs(lat! - 19.0760) < 0.0005 &&
+      Math.abs(lng! - 72.8777) < 0.0005 &&
+      trimmedName.length > 0 &&
+      !/^mumbai(\s*,\s*(maharashtra|india))*$/i.test(trimmedName);
+
+    const isStaleOutOfMmrWithName =
+      hasCoords &&
+      !isWithinMumbaiRegion(lat!, lng!) &&
+      trimmedName.length > 0 &&
+      !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(trimmedName);
+
+    if (trimmedName.length > 0 && (!hasCoords || isDadarDefault || isMumbaiGenericDefault || isStaleOutOfMmrWithName)) {
+      const geocoded = await geocodeAddress(trimmedName);
       lat = geocoded.lat;
       lng = geocoded.lng;
       resolvedLocationName = geocoded.formattedAddress;
-    } else if (lat !== undefined && lat !== null && lng !== undefined && lng !== null && !resolvedLocationName) {
-      resolvedLocationName = await reverseGeocode(lat, lng);
+    } else if (hasCoords && trimmedName.length === 0) {
+      resolvedLocationName = await reverseGeocode(lat!, lng!);
+    }
+
+    if (lat === undefined || lat === null || lng === undefined || lng === null || !isWithinMumbaiRegion(lat, lng)) {
+      throw new ValidationError(
+        'Hangoutt supports localities across Mumbai, Navi Mumbai, Thane, Kalyan-Dombivli, Vasai-Virar & Panvel. Please enter a valid MMR station or neighbourhood.'
+      );
     }
 
     if (isHangoutApiConfigured()) {

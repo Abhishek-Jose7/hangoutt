@@ -443,7 +443,10 @@ export default function AdminPlacesPage() {
   }, [searchTerm]);
 
   useEffect(() => {
-    void fetchPlaces(page);
+    const timer = window.setTimeout(() => {
+      void fetchPlaces(page);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchPlaces, page]);
 
   const handleSort = (field: SortField) => {

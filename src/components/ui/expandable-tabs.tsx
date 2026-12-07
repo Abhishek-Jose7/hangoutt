@@ -31,21 +31,19 @@ export function ExpandableTabs({
   className,
   activeColor = "text-primary",
   onChange,
-  selectedIndex = null,
+  selectedIndex,
 }: ExpandableTabsProps) {
-  const [selected, setSelected] = React.useState<number | null>(selectedIndex);
-
-  React.useEffect(() => {
-    setSelected(selectedIndex);
-  }, [selectedIndex]);
+  const [uncontrolledSelected, setUncontrolledSelected] = React.useState<number | null>(selectedIndex ?? null);
+  const isControlled = selectedIndex !== undefined;
+  const selected = isControlled ? selectedIndex : uncontrolledSelected;
 
   const outsideClickRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
       if (outsideClickRef.current && !outsideClickRef.current.contains(event.target as Node)) {
-        if (selectedIndex === null) {
-          setSelected(null);
+        if (!isControlled) {
+          setUncontrolledSelected(null);
           onChange?.(null);
         }
       }
@@ -56,10 +54,12 @@ export function ExpandableTabs({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("touchstart", handlePointerDown);
     };
-  }, [selectedIndex, onChange]);
+  }, [isControlled, onChange]);
 
   const handleSelect = (index: number) => {
-    setSelected(index);
+    if (!isControlled) {
+      setUncontrolledSelected(index);
+    }
     onChange?.(index);
   };
 

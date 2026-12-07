@@ -7,7 +7,14 @@ import { isAdminEmail } from '../src/lib/auth/adminEmails';
 import { apiResponse } from '../src/lib/utils/apiResponse';
 import { ValidationError } from '../src/lib/errors';
 import { estimateCostCents } from '../src/lib/services/costLedger';
-import { isHangoutWorthyCandidate, getMealTypeForSlot, isMumbaiCrossCorridor, calculateMumbaiTravelBreakdown } from '../src/lib/services/planner.service';
+import {
+  isHangoutWorthyCandidate,
+  getMealTypeForSlot,
+  isMumbaiCrossCorridor,
+  calculateMumbaiTravelBreakdown,
+  resolveAndValidateMemberLocations,
+  executePlanningEngineForEval,
+} from '../src/lib/services/planner.service';
 import { selectCandidateZones } from '../src/lib/algorithms/zoneSelection';
 import { decodePolyline5, estimateMumbaiLegTravel } from '../src/lib/maps/directions';
 import { getNearestStation, formatOriginLegEstimate } from '../src/lib/maps/stations';
@@ -244,39 +251,52 @@ test('extended MMR towns (Kalyan, Ulhasnagar, Mira Road, Virar) resolve within b
   );
 });
 
-test('MMR pricing helper and reconciled local.db reflect realistic venue costs and crisp icons', () => {
+test('MMR pricing helper and reconciled local.db reflect realistic least vs comfortable costs and crisp icons', () => {
   const koaEst = estimateMmrVenueCost({ name: 'KOA - Cafe & Bar (Thane)', category: 'CAFE' });
-  assert.ok(koaEst.optionalCostMin >= 750, `expected gastrobar >= ₹750 pp, got ${koaEst.optionalCostMin}`);
+  assert.ok(koaEst.optionalCostMin >= 400 && koaEst.optionalCostMin <= 500, `expected gastrobar least ~400-500, got ${koaEst.optionalCostMin}`);
+  assert.ok(koaEst.optionalCostMax >= 1200, `expected gastrobar comfort >= 1200, got ${koaEst.optionalCostMax}`);
 
   const relishEst = estimateMmrVenueCost({
     name: 'Cafe Relish Meadows',
     category: 'RESTAURANT',
     priceLevel: 'PRICE_LEVEL_EXPENSIVE',
   });
-  assert.ok(relishEst.optionalCostMin >= 600 && relishEst.optionalCostMin <= 850, `got ${relishEst.optionalCostMin}`);
+  assert.ok(relishEst.optionalCostMin >= 325 && relishEst.optionalCostMin <= 450, `got ${relishEst.optionalCostMin}`);
+  assert.ok(relishEst.optionalCostMax >= 950, `expected comfort >= 950, got ${relishEst.optionalCostMax}`);
 
   const thirdWaveMallEst = estimateMmrVenueCost({
     name: 'Third Wave Coffee - Oberoi Mall',
     category: 'CAFE',
     priceLevel: 'PRICE_LEVEL_VERY_EXPENSIVE',
   });
-  assert.equal(thirdWaveMallEst.optionalCostMin, 400);
+  assert.equal(thirdWaveMallEst.optionalCostMin, 225);
+  assert.equal(thirdWaveMallEst.optionalCostMax, 750);
+
+  const bbqEst = estimateMmrVenueCost({
+    name: 'Barbeque Nation',
+    category: 'RESTAURANT',
+  });
+  assert.equal(bbqEst.optionalCostMin, 1050);
 
   const rangeEst = estimateMmrVenueCost({
     name: 'Test Lounge',
     category: 'RESTAURANT',
     priceRange: { startPrice: { currencyCode: 'INR', units: '850' }, endPrice: { currencyCode: 'INR', units: '1300' } },
   });
-  assert.equal(rangeEst.optionalCostMin, 850);
+  assert.equal(rangeEst.optionalCostMin, 450);
   assert.equal(rangeEst.optionalCostMax, 1300);
 
   const dbPath = path.resolve(process.cwd(), 'local.db');
   const db = new Database(dbPath, { readonly: true });
   try {
-    const koaRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'GOOGLE_ChIJXR5cHua55zsRUksF1No0oUY'`).get() as any;
-    const relishRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'mmr_2d8be3fc556b'`).get() as any;
-    assert.ok((koaRow?.minCost ?? 0) >= 850, `expected KOA Thane >= 850, got ${koaRow?.minCost}`);
-    assert.ok((relishRow?.minCost ?? 0) >= 650, `expected Cafe Relish Meadows >= 650, got ${relishRow?.minCost}`);
+    const koaRow = db.prepare(`SELECT pc.optional_cost_min AS minCost, pc.optional_cost_max AS maxCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'GOOGLE_ChIJXR5cHua55zsRUksF1No0oUY'`).get() as any;
+    const relishRow = db.prepare(`SELECT pc.optional_cost_min AS minCost, pc.optional_cost_max AS maxCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'mmr_2d8be3fc556b'`).get() as any;
+    const bbqRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'GOOGLE_ChIJoQV1aBq55zsRNP51HJE9S0s'`).get() as any;
+    assert.ok((koaRow?.minCost ?? 0) >= 400 && (koaRow?.minCost ?? 0) <= 500, `expected KOA least ~450, got ${koaRow?.minCost}`);
+    assert.ok((koaRow?.maxCost ?? 0) >= 1400, `expected KOA comfort >= 1400, got ${koaRow?.maxCost}`);
+    assert.equal(relishRow?.minCost, 350, `expected Cafe Relish Meadows least 350, got ${relishRow?.minCost}`);
+    assert.ok((relishRow?.maxCost ?? 0) >= 850, `expected Cafe Relish Meadows comfort >= 850, got ${relishRow?.maxCost}`);
+    assert.equal(bbqRow?.minCost, 1050, `expected Barbeque Nation fixed buffet min 1050, got ${bbqRow?.minCost}`);
   } finally {
     db.close();
   }
@@ -284,4 +304,55 @@ test('MMR pricing helper and reconciled local.db reflect realistic venue costs a
   assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src', 'app', 'icon.svg')), true);
   const icon512Stat = fs.statSync(path.resolve(process.cwd(), 'public', 'icons', 'icon-512.png'));
   assert.ok(icon512Stat.size > 5000, 'icon-512.png should be crisp high-res render');
+});
+
+test('geocoder prioritizes specific station/suburb over broad city and self-heals corrupted Borivali Bangalore coordinates', async () => {
+  const seawoods = await geocodeAddress('Seawoods Darave , Navi Mumbai');
+  assert.ok(seawoods.lat > 19.01 && seawoods.lat < 19.03 && seawoods.lng > 73.01 && seawoods.lng < 73.025, `got ${seawoods.lat},${seawoods.lng}`);
+
+  const khar = await geocodeAddress('Khar, Mumbai');
+  assert.ok(Math.abs(khar.lat - 19.070) < 0.02, `expected Khar lat ~19.07, got ${khar.lat}`);
+
+  const dadar = await geocodeAddress('Dadar, Mumbai');
+  assert.ok(Math.abs(dadar.lat - 19.0178) < 0.01, `expected Dadar lat ~19.018, got ${dadar.lat}`);
+
+  const locs: any[] = [
+    { userId: 'u1', lat: 12.9348, lng: 77.6189, locationName: 'Borivali, Mumbai' },
+    { userId: 'u2', lat: 19.0178, lng: 72.8478, locationName: 'virar' },
+  ];
+  await resolveAndValidateMemberLocations(locs);
+  assert.ok(locs[0].lat > 19.20 && locs[0].lat < 19.26 && locs[0].lng > 72.84 && locs[0].lng < 72.87, `expected healed Borivali, got ${locs[0].lat},${locs[0].lng}`);
+  assert.ok(locs[1].lat > 19.43 && locs[1].lat < 19.48, `expected healed Virar, got ${locs[1].lat},${locs[1].lng}`);
+
+  await assert.rejects(
+    resolveAndValidateMemberLocations([{ userId: 'u3', lat: 12.9348, lng: 77.6189, locationName: 'Koramangala, Bengaluru' }]),
+    (err: any) => err instanceof ValidationError
+  );
+});
+
+test('dynamic tight ₹699 travel-included CHILL+FOODIE+ROMANTIC plan works cleanly with healed Borivali member', async () => {
+  const memberLocs: any[] = [
+    { userId: 'm1', lat: 19.0596, lng: 72.8295, locationName: 'Bandra West, Mumbai' },
+    { userId: 'm2', lat: 12.9348, lng: 77.6189, locationName: 'Borivali, Mumbai' },
+  ];
+  await resolveAndValidateMemberLocations(memberLocs);
+
+  const plans = await executePlanningEngineForEval(
+    { id: 'test-699', groupType: 'DATE', outingTime: '17:30', outingDate: '2026-12-08' },
+    [
+      { userId: 'm1', isPresent: 1, name: 'Abhishek' },
+      { userId: 'm2', isPresent: 1, name: 'Spectre' },
+    ],
+    { min: 699, avg: 750, max: 800, submittedCount: 2, totalMembers: 2 },
+    memberLocs,
+    [],
+    ['CHILL', 'FOODIE', 'ROMANTIC'],
+    [],
+    699,
+    [],
+  );
+
+  assert.ok(Array.isArray(plans) && plans.length >= 2, `expected >= 2 itineraries on ₹699 tight budget, got ${plans?.length}`);
+  const minCost = Math.min(...plans.map((p: any) => p.totalEstimatedCostPerHead ?? 0));
+  assert.ok(minCost <= 769, `expected best plan within ₹699*1.10 ceiling, got ₹${minCost}`);
 });

@@ -80,9 +80,10 @@ export default function ItineraryJourneyTimeline({
     [slots]
   );
 
+  const rawMemberTravelMetrics = plan?.memberTravelMetrics;
   const memberMetricList: any[] = useMemo(
-    () => (Array.isArray(plan?.memberTravelMetrics) ? plan.memberTravelMetrics : []),
-    [plan?.memberTravelMetrics]
+    () => (Array.isArray(rawMemberTravelMetrics) ? rawMemberTravelMetrics : []),
+    [rawMemberTravelMetrics]
   );
 
   const selectableMembers = useMemo(() => {
