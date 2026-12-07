@@ -2623,7 +2623,13 @@ async function reactiveVenueFetch(
         if (rating !== null && rating > 0 && reviewCount > 0 && (rating < 4.0 || reviewCount < 20)) continue;
 
         const id = `GOOGLE_${placeId}`;
-        const costs = REACTIVE_CATEGORY_COSTS[category] ?? { mandatory: 200, min: 0, max: 400 };
+        const costs = item.estimatedCost
+          ? {
+            mandatory: item.estimatedCost.mandatoryCost,
+            min: item.estimatedCost.optionalCostMin,
+            max: item.estimatedCost.optionalCostMax,
+          }
+          : (REACTIVE_CATEGORY_COSTS[category] ?? { mandatory: 200, min: 0, max: 400 });
         const popularity = rating ? rating / 5.0 : 0.5;
         const budgetFriendliness = Math.max(0, Math.min(1, 1.0 - (costs.mandatory / 1500)));
         const overall = (popularity + 0.5 + 0.8) / 3.0;
@@ -2817,6 +2823,10 @@ function buildTruthfulTagline(
         : budgetTier === 'EXPERIENCE_FIRST'
           ? `Curated ${timeWord}`
           : timeCap;
+
+  if (slots.length <= 1) {
+    return `${styleLead} outing focused on ${summary} in ${zoneName}.`;
+  }
 
   return `${styleLead} route combining ${summary} in ${zoneName}.`;
 }
@@ -3503,8 +3513,18 @@ export function getVenueItineraryRole(v: { name?: string; category?: string; est
   const cat = (v.category || '').toUpperCase();
   const cost = v.estimatedCostPerHead || 0;
 
-  // 1. Manual Experience Overrides (Places categorized as CAFE but serve full meals)
-  if (name.includes("ray's cafe") || name.includes("candies") || name.includes("nutcracker") || name.includes("toast bistro") || name.includes("bistro") || name.includes("kitchen") || name.includes("pizzeria") || name.includes("bakehouse")) {
+  // 1. Manual Experience Overrides (Places categorized as CAFE but serve full meals / drinks)
+  if (
+    name.includes("ray's cafe") ||
+    name.includes("candies") ||
+    name.includes("nutcracker") ||
+    name.includes("toast bistro") ||
+    name.includes("bistro") ||
+    name.includes("kitchen") ||
+    name.includes("pizzeria") ||
+    name.includes("bakehouse") ||
+    /&\s*bar\b|lounge|taproom|brewery|gastropub|skydeck/i.test(name)
+  ) {
     return { role: 'MAIN_MEAL', mealWeight: 'HEAVY' };
   }
   if (name.includes("blue tokai") || name.includes("stand by coffee") || name.includes("subko") || name.includes("starbucks") || name.includes("third wave") || name.includes("abcoffee") || name.includes("araku")) {
@@ -4471,10 +4491,13 @@ async function executePlanningEngine(
       let mandatoryCost = p.mandatoryCost;
       let optionalCostMin = p.optionalCostMin;
       let optionalCostMax = p.optionalCostMax;
-      if (p.category === 'ARCADE' || /gaming|game zone|game center|game centre|pc gaming|ps5|vr|esports/i.test(p.name)) {
-        mandatoryCost = Math.min(mandatoryCost || 150, 150);
-        optionalCostMin = Math.min(optionalCostMin || 50, 50);
-        optionalCostMax = Math.min(optionalCostMax || 100, 100);
+      if (
+        (mandatoryCost === 0 && optionalCostMin === 0) &&
+        (p.category === 'ARCADE' || /gaming|game zone|game center|game centre|pc gaming|ps5|vr|esports/i.test(p.name))
+      ) {
+        mandatoryCost = 150;
+        optionalCostMin = 50;
+        optionalCostMax = 150;
       }
 
       const candidateObj = {
@@ -4720,7 +4743,8 @@ async function executePlanningEngine(
       }
 
       const effectiveBudget = isCheaper ? zoneLowestBudget * 0.8 : zoneLowestBudget;
-      const perSlotCap = Math.max(300, Math.floor(effectiveBudget * 0.8)); // Allow slots to consume up to 80% of total budget (min cap â‚¹300)
+      // Allow standout single-stop venues / anchors up to 105% of budget (checked cleanly against BUDGET_HARD_CEILING_MULTIPLIER later)
+      const perSlotCap = Math.max(300, Math.floor(effectiveBudget * 1.05));
       if (c.estimatedCostPerHead > perSlotCap && !c.isFallback && !c.isZoneCurated) {
         logRejection(c.name, `REJECTED | Reason: Budget (cost â‚¹${c.estimatedCostPerHead} exceeds per-slot cap â‚¹${perSlotCap})`);
         return false;
@@ -5197,6 +5221,21 @@ async function executePlanningEngine(
 
       const activityCatList = ['ARCADE', 'BOWLING', 'ESCAPE_ROOM', 'POTTERY', 'ART_GALLERY', 'MUSEUM', 'MALL', 'PARK', 'SPORTS', 'LIVE_MUSIC', 'COMEDY'];
       const isActivityCat = (c: string) => activityCatList.includes(String(c || '').toUpperCase());
+      const isFoodOnlyCat = (c: string) => ['CAFE', 'RESTAURANT', 'DESSERT'].includes(String(c || '').toUpperCase());
+
+      // Focused 1-stop outing: when user has a modest budget (or solo outing), or
+      // remaining budget after an anchor venue is tight (< ₹300), prefer 1 strong
+      // venue rather than padding with a cheap filler cafe before dinner.
+      const slot1Cost = getMandatoryCost(slot1Place) + getOptionalCostMin(slot1Place);
+      const preferFocusedSingleStop =
+        plannedPlaces.length === 1 &&
+        isFoodOnlyCat(slot1Place.category) &&
+        !isMoreFood &&
+        (
+          remainingBudget < 200 ||
+          (zoneData.zoneLowestBudget <= 1200 && slot1Cost >= zoneData.zoneLowestBudget * 0.55 && i % 3 === 1) ||
+          (presentMembers.length === 1 && i % 4 === 1 && slot1Cost >= 450)
+        );
 
       let slot2Place: PlaceCandidate | null = null;
       // Avoid two food stops back-to-back (e.g. Cafe -> Restaurant or Cafe -> Dessert) when an open activity exists,
@@ -5213,20 +5252,42 @@ async function executePlanningEngine(
           remainingBudget
         );
       }
-      if (!slot2Place) {
-        slot2Place = selectPlaceForSlot(slot2Cats, slot2IsActivity, remainingBudget);
+      if (!slot2Place && !preferFocusedSingleStop) {
+        const candidateSlot2 = selectPlaceForSlot(slot2Cats, slot2IsActivity, remainingBudget);
+        // Never append a second food spot if slot1 was already food and remaining budget is tight (<320)
+        // unless explicit "more_food" — keep the cleaner single-stop cafe/restaurant instead!
+        const avoidsFillerFoodStack =
+          candidateSlot2 &&
+          isFoodOnlyCat(slot1Place.category) &&
+          isFoodOnlyCat(candidateSlot2.category) &&
+          !isMoreFood &&
+          (remainingBudget < 320 || zoneData.zoneLowestBudget <= 1050);
+        if (!avoidsFillerFoodStack) {
+          slot2Place = candidateSlot2;
+        }
       }
-      if (!slot2Place) continue;
-      plannedPlaces.push(slot2Place);
-      selectedPlanCats.add(slot2Place.category.toUpperCase());
-      selectedPlanBrands.add(venueBrandKey(slot2Place.name, slot2Place.address));
-      candidatesPool = candidatesPool.filter(c =>
-        c.id !== slot2Place.id && !selectedPlanBrands.has(venueBrandKey(c.name, c.address))
-      );
-      remainingBudget -= (getMandatoryCost(slot2Place) + getOptionalCostMin(slot2Place));
+
+      if (slot2Place) {
+        plannedPlaces.push(slot2Place);
+        selectedPlanCats.add(slot2Place.category.toUpperCase());
+        selectedPlanBrands.add(venueBrandKey(slot2Place.name, slot2Place.address));
+        candidatesPool = candidatesPool.filter(c =>
+          c.id !== slot2Place!.id && !selectedPlanBrands.has(venueBrandKey(c.name, c.address))
+        );
+        remainingBudget -= (getMandatoryCost(slot2Place) + getOptionalCostMin(slot2Place));
+      } else {
+        const slot1SatisfiesRequired =
+          planningContext.requiredPreferences.length === 0 ||
+          planningContext.requiredPreferences.some((rp) => rp.toUpperCase() === String(slot1Place.category || '').toUpperCase());
+        const slot1IsValidSolo =
+          ANCHOR_CATEGORIES.has(String(slot1Place.category || '').toUpperCase()) &&
+          slot1SatisfiesRequired;
+        if (!slot1IsValidSolo) continue;
+        desiredStops = 1;
+      }
 
       let slot3Place: PlaceCandidate | null = null;
-      if (desiredStops >= 3) {
+      if (desiredStops >= 3 && slot2Place) {
         const hasActivityAlready = plannedPlaces.some(p => isActivityCat(p.category));
         // Avoid stacking 3 food/drink stops when an open local activity exists in the zone
         if (!hasActivityAlready && !isMoreFood) {

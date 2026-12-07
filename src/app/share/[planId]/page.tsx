@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { MapPin, Clock, Coins } from 'lucide-react';
 import ShareButton from './ShareButton';
 import FinalizedItineraryMapPanel, { buildPlaceGoogleUrl } from '@/components/FinalizedItineraryMapPanel';
+import { HangoutLogo } from '@/components/shared/HangoutLogo';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +35,7 @@ export default async function SharePlanPage({ params }: { params: Promise<{ plan
     <main className="min-h-screen bg-stone-950 text-white font-mono">
       <div className="max-w-2xl mx-auto px-4 py-8 sm:py-12">
         <div className="flex items-center justify-between mb-6">
-          <Link href="/" className="text-[10px] uppercase tracking-widest text-neutral-500 hover:text-[#DC143C]">HANGOUT</Link>
+          <Link href="/" className="hover:opacity-90 transition-opacity"><HangoutLogo size="sm" /></Link>
           <ShareButton
             planName={plan.name}
             groupName={plan.groupName}

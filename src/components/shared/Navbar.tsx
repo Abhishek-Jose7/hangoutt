@@ -9,6 +9,7 @@ import { Plus, LogIn, Clock, Users, Database, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { checkIsAdminAction } from '@/actions/admin';
+import { HangoutLogo } from './HangoutLogo';
 
 const CreateGroupDialog = dynamic(() => import('./CreateGroupDialog'), { ssr: false });
 const JoinGroupDialog = dynamic(() => import('./JoinGroupDialog'), { ssr: false });
@@ -48,10 +49,8 @@ export default function Navbar() {
 
         {/* Logo */}
         <div className="flex items-center gap-8">
-          <Link href="/" className="flex items-center gap-2">
-            <span className="text-[17px] font-campus font-bold uppercase tracking-[0.15em] text-white">
-              HANG<span className="text-[#DC143C] font-serif-display lowercase italic font-normal">out</span>
-            </span>
+          <Link href="/" className="flex items-center">
+            <HangoutLogo size="md" />
           </Link>
 
           {/* Navigation Links */}

@@ -48,8 +48,8 @@ const MODE_RADIUS_KM: Record<QuickPlanMode, number> = {
 };
 
 // Minimum open venues the area must have at the outing time before we spend a
-// full engine run on it.
-const MIN_VIABLE_VENUES = 5;
+// full engine run on it (single-stop routes remain viable down to 1 strong venue).
+const MIN_VIABLE_VENUES = 1;
 
 // Plain-language tags → planner categories. Same vocabulary the group planner
 // scores against; no new planner concepts.
@@ -247,6 +247,107 @@ async function resolveLocation(input: QuickPlanInput): Promise<{
 // Service
 // ---------------------------------------------------------------------------
 
+function venueCostPerHead(v: any): number {
+  return Math.max(0, Math.round(Number(v?.mandatoryCost ?? 0) + Number(v?.optionalCostMin ?? 0)));
+}
+
+function formatCategoryList(cats: string[]): string {
+  const pretty: Record<string, string> = {
+    CAFE: 'cafes',
+    RESTAURANT: 'restaurants',
+    DESSERT: 'dessert spots',
+    PARK: 'parks/outdoors',
+    ARCADE: 'arcades',
+    BOWLING: 'bowling',
+    ESCAPE_ROOM: 'escape rooms',
+    MUSEUM: 'museums',
+    ART_GALLERY: 'art galleries',
+    POTTERY: 'creative workshops',
+    COMEDY: 'live comedy',
+    LIVE_MUSIC: 'live music',
+    MOVIE: 'cinemas',
+    MALL: 'malls',
+    SPORTS: 'sports',
+  };
+  return Array.from(new Set(cats.map(c => pretty[c.toUpperCase()] || c.toLowerCase()))).slice(0, 3).join(', ');
+}
+
+function buildQuickPlanFailureMessage(params: {
+  area: PlanningArea;
+  mode: QuickPlanMode;
+  perHeadBudget: number;
+  effectiveOutingTime: string;
+  tags: string[];
+  preferredCategories: string[];
+  requiredPreferences: string[];
+  within: any[];
+  openAtTime: any[];
+  requiredVenueId?: string;
+  requiredVenueName?: string;
+}): string {
+  const {
+    area, mode, perHeadBudget, effectiveOutingTime, tags,
+    preferredCategories, requiredPreferences, within, openAtTime,
+    requiredVenueId, requiredVenueName,
+  } = params;
+
+  if (mode === 'VENUE' && requiredVenueId) {
+    const inArea = within.find((v: any) => v.id === requiredVenueId);
+    const isOpen = openAtTime.find((v: any) => v.id === requiredVenueId);
+    if (inArea && !isOpen) {
+      return `${requiredVenueName || inArea.name} is closed around ${effectiveOutingTime}. Pick an earlier or later start time.`;
+    }
+    if (isOpen) {
+      const reqCost = venueCostPerHead(isOpen);
+      if (reqCost > perHeadBudget * 1.10) {
+        return `${requiredVenueName || isOpen.name} costs around ₹${reqCost}/head, which exceeds your ₹${perHeadBudget}/head budget. Raise budget to ₹${reqCost}+ or switch to per-person mode.`;
+      }
+    }
+  }
+
+  if (requiredPreferences.length > 0) {
+    const reqSet = new Set(requiredPreferences.map(c => c.toUpperCase()));
+    const openMatching = openAtTime.filter((v: any) => reqSet.has(String(v.category || '').toUpperCase()));
+    const closedMatching = within.filter((v: any) => reqSet.has(String(v.category || '').toUpperCase()));
+    const label = formatCategoryList(requiredPreferences);
+    if (openMatching.length === 0) {
+      if (closedMatching.length > 0) {
+        return `${closedMatching.length} ${label} spot${closedMatching.length === 1 ? '' : 's'} exist near ${area.name}, but all are closed at ${effectiveOutingTime}. Pick a different start time or drop that mood tag.`;
+      }
+      return `No ${label} venues exist within ${area.radiusKm}km of ${area.name}. Remove that mood filter or switch to a larger hub.`;
+    }
+    const sortedReq = [...openMatching].sort((a, b) => venueCostPerHead(a) - venueCostPerHead(b));
+    const cheapestReq = sortedReq[0];
+    const cheapestCost = venueCostPerHead(cheapestReq);
+    if (cheapestCost > perHeadBudget * 1.10) {
+      return `Open ${label} spots near ${area.name} at ${effectiveOutingTime} start at ₹${cheapestCost}/head (${cheapestReq.name}), above your ₹${perHeadBudget}/head limit. Raise budget to ₹${cheapestCost}+.`;
+    }
+  }
+
+  const prefSet = new Set(preferredCategories.map(c => c.toUpperCase()));
+  const prefOpen = prefSet.size > 0
+    ? openAtTime.filter((v: any) => prefSet.has(String(v.category || '').toUpperCase()))
+    : openAtTime;
+  const activePool = prefOpen.length > 0 ? prefOpen : openAtTime;
+
+  const sortedByCost = [...activePool].sort((a, b) => venueCostPerHead(a) - venueCostPerHead(b));
+  const paidPool = sortedByCost.filter((v: any) => venueCostPerHead(v) > 0);
+  const cheapest = paidPool[0] ?? sortedByCost[0];
+  const cheapestCost = cheapest ? venueCostPerHead(cheapest) : 0;
+  const medianSource = paidPool.length > 0 ? paidPool : sortedByCost;
+  const medianCost = medianSource.length > 0
+    ? venueCostPerHead(medianSource[Math.floor(medianSource.length / 2)])
+    : 0;
+
+  if (cheapest && cheapestCost > perHeadBudget * 1.10) {
+    return `Cheapest matching open spot near ${area.name} at ${effectiveOutingTime} is ${cheapest.name} (~₹${cheapestCost}/head), above your ₹${perHeadBudget}/head budget. Raise budget to ₹${cheapestCost}+ or pick another area.`;
+  }
+
+  const openCats = formatCategoryList(openAtTime.map((v: any) => String(v.category || '')));
+  const tagNote = tags.length > 0 ? ` matching tags [${tags.join(', ')}]` : '';
+  return `Found ${openAtTime.length} open spot${openAtTime.length === 1 ? '' : 's'} in ${area.name} at ${effectiveOutingTime} (${openCats})${tagNote}, with paid venues starting around ₹${cheapestCost}/head (median ₹${medianCost}/head), but none formed a valid schedule within ₹${perHeadBudget}/head at that hour. Raise your budget slightly or pick a different time.`;
+}
+
 export const quickPlanService = {
   /**
    * Quick Plan: the user already knows where they want to go. Generates
@@ -296,9 +397,15 @@ export const quickPlanService = {
       effectiveOutingDate,
     ));
     if (openAtTime.length < MIN_VIABLE_VENUES) {
+      if (within.length === 0) {
+        throw new ValidationError(
+          `No hangout venues found within ${area.radiusKm}km of ${area.name}. ` +
+          `Try a nearby hub or switch to Neighbourhood mode.`
+        );
+      }
       throw new ValidationError(
-        `Not enough open venues near ${area.name} at ${effectiveOutingTime}. ` +
-        `Try a wider area, a different time, or a nearby landmark.`
+        `Found ${within.length} hangout spot${within.length === 1 ? '' : 's'} near ${area.name}, ` +
+        `but none are open at ${effectiveOutingTime}. Try an earlier or later start time.`
       );
     }
 
@@ -377,8 +484,19 @@ export const quickPlanService = {
 
     if (!plans || plans.length === 0) {
       throw new ValidationError(
-        `Couldn't build a full outing near ${area.name} within ₹${perHeadBudget}/head. ` +
-        `Try raising the budget, widening the area, or different tags.`
+        buildQuickPlanFailureMessage({
+          area,
+          mode: input.mode,
+          perHeadBudget,
+          effectiveOutingTime,
+          tags: input.tags,
+          preferredCategories,
+          requiredPreferences,
+          within,
+          openAtTime,
+          requiredVenueId: resolved.requiredVenueId,
+          requiredVenueName: resolved.requiredVenueName,
+        })
       );
     }
 

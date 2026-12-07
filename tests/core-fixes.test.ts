@@ -12,6 +12,7 @@ import { selectCandidateZones } from '../src/lib/algorithms/zoneSelection';
 import { decodePolyline5, estimateMumbaiLegTravel } from '../src/lib/maps/directions';
 import { getNearestStation, formatOriginLegEstimate } from '../src/lib/maps/stations';
 import { geocodeAddress } from '../src/lib/maps/geocoding';
+import { estimateMmrVenueCost } from '../src/lib/maps/pricing';
 
 test('adminEmails matches canonical allowlist and env override', () => {
   assert.equal(isAdminEmail('abhishekjose780@gmail.com'), true);
@@ -241,4 +242,46 @@ test('extended MMR towns (Kalyan, Ulhasnagar, Mira Road, Virar) resolve within b
     }),
     false
   );
+});
+
+test('MMR pricing helper and reconciled local.db reflect realistic venue costs and crisp icons', () => {
+  const koaEst = estimateMmrVenueCost({ name: 'KOA - Cafe & Bar (Thane)', category: 'CAFE' });
+  assert.ok(koaEst.optionalCostMin >= 750, `expected gastrobar >= ₹750 pp, got ${koaEst.optionalCostMin}`);
+
+  const relishEst = estimateMmrVenueCost({
+    name: 'Cafe Relish Meadows',
+    category: 'RESTAURANT',
+    priceLevel: 'PRICE_LEVEL_EXPENSIVE',
+  });
+  assert.ok(relishEst.optionalCostMin >= 600 && relishEst.optionalCostMin <= 850, `got ${relishEst.optionalCostMin}`);
+
+  const thirdWaveMallEst = estimateMmrVenueCost({
+    name: 'Third Wave Coffee - Oberoi Mall',
+    category: 'CAFE',
+    priceLevel: 'PRICE_LEVEL_VERY_EXPENSIVE',
+  });
+  assert.equal(thirdWaveMallEst.optionalCostMin, 400);
+
+  const rangeEst = estimateMmrVenueCost({
+    name: 'Test Lounge',
+    category: 'RESTAURANT',
+    priceRange: { startPrice: { currencyCode: 'INR', units: '850' }, endPrice: { currencyCode: 'INR', units: '1300' } },
+  });
+  assert.equal(rangeEst.optionalCostMin, 850);
+  assert.equal(rangeEst.optionalCostMax, 1300);
+
+  const dbPath = path.resolve(process.cwd(), 'local.db');
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    const koaRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'GOOGLE_ChIJXR5cHua55zsRUksF1No0oUY'`).get() as any;
+    const relishRow = db.prepare(`SELECT pc.optional_cost_min AS minCost FROM places p JOIN place_costs pc ON pc.place_id = p.id WHERE p.id = 'mmr_2d8be3fc556b'`).get() as any;
+    assert.ok((koaRow?.minCost ?? 0) >= 850, `expected KOA Thane >= 850, got ${koaRow?.minCost}`);
+    assert.ok((relishRow?.minCost ?? 0) >= 650, `expected Cafe Relish Meadows >= 650, got ${relishRow?.minCost}`);
+  } finally {
+    db.close();
+  }
+
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'src', 'app', 'icon.svg')), true);
+  const icon512Stat = fs.statSync(path.resolve(process.cwd(), 'public', 'icons', 'icon-512.png'));
+  assert.ok(icon512Stat.size > 5000, 'icon-512.png should be crisp high-res render');
 });

@@ -1343,16 +1343,14 @@ async function getPlans(request: Request, env: Env, groupId: string) {
   const [slotsRes, travelsRes] = await env.DB.batch([
     env.DB.prepare(
       `SELECT 
-        ps.id, ps.plan_id AS planId, ps.slot_order AS slotOrder, ps.venue_id AS venueId,
-        ps.experience_id AS experienceId, ps.venue_name AS venueName, ps.name, ps.category,
-        ps.arrival_time AS arrivalTime, ps.duration_minutes AS durationMinutes,
-        ps.travel_to_next_minutes AS travelToNextMinutes, ps.estimated_cost_per_head AS estimatedCostPerHead, ps.note,
-        ps.travel_to_next_cost AS travelToNextCost, ps.image_url AS imageUrl, ps.link,
-        pl.lat AS lat, pl.lng AS lng, pl.address AS address
-       FROM plan_slots ps
-       LEFT JOIN places pl ON pl.id = ps.venue_id
-       WHERE ps.plan_id IN (${placeholders})
-       ORDER BY ps.slot_order`
+        id, plan_id AS planId, slot_order AS slotOrder, venue_id AS venueId,
+        experience_id AS experienceId, venue_name AS venueName, name, category,
+        arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
+        travel_to_next_minutes AS travelToNextMinutes, estimated_cost_per_head AS estimatedCostPerHead, note,
+        travel_to_next_cost AS travelToNextCost, image_url AS imageUrl, link
+       FROM plan_slots
+       WHERE plan_id IN (${placeholders})
+       ORDER BY slot_order`
     ).bind(...planIds),
     env.DB.prepare(
       `SELECT 
@@ -1423,14 +1421,12 @@ async function getSharedPlan(request: Request, env: Env, planId: string, ctx?: W
     ).bind(planId),
     env.DB.prepare(
       `SELECT
-        ps.slot_order AS slotOrder, ps.venue_id AS venueId, ps.venue_name AS venueName, ps.name, ps.category,
-        ps.arrival_time AS arrivalTime, ps.duration_minutes AS durationMinutes,
-        ps.estimated_cost_per_head AS estimatedCostPerHead, ps.note, ps.image_url AS imageUrl, ps.link,
-        pl.lat AS lat, pl.lng AS lng, pl.address AS address
-       FROM plan_slots ps
-       LEFT JOIN places pl ON pl.id = ps.venue_id
-       WHERE ps.plan_id = ?
-       ORDER BY ps.slot_order`
+        slot_order AS slotOrder, venue_id AS venueId, venue_name AS venueName, name, category,
+        arrival_time AS arrivalTime, duration_minutes AS durationMinutes,
+        estimated_cost_per_head AS estimatedCostPerHead, note, image_url AS imageUrl, link
+       FROM plan_slots
+       WHERE plan_id = ?
+       ORDER BY slot_order`
     ).bind(planId),
   ]);
 
@@ -2291,32 +2287,56 @@ async function discoverZonePlaces(db: D1Database, zoneName: string, lat: number,
           imageUrl = `/api/places/photo?ref=${encodeURIComponent(photoRef)}`;
         }
 
-        // Budget Calculations
-        const priceLevel = typeof item.price_level === 'number' ? item.price_level : null;
+        // Budget Calculations (supports both legacy numeric price_level and Places New string priceLevel + priceRange)
+        const rawPl = item.priceLevel ?? item.price_level;
+        const priceLevel =
+          typeof rawPl === 'number'
+            ? rawPl
+            : rawPl === 'PRICE_LEVEL_FREE'
+              ? 0
+              : rawPl === 'PRICE_LEVEL_INEXPENSIVE'
+                ? 1
+                : rawPl === 'PRICE_LEVEL_MODERATE'
+                  ? 2
+                  : rawPl === 'PRICE_LEVEL_EXPENSIVE'
+                    ? 3
+                    : rawPl === 'PRICE_LEVEL_VERY_EXPENSIVE'
+                      ? 4
+                      : null;
+        const isGastroBar =
+          /&\s*bar\b|\bkitchen\s*&\s*bar\b|\bcafe\s*&\s*bar\b|\bbar\s*&\s*kitchen\b|\brestro|\bgastropub\b|\btaproom\b|\bbrewery\b|\bskydeck\b|\blounge\b/i.test(name) ||
+          types.some((t: string) => ['bar', 'pub', 'night_club', 'wine_bar', 'cocktail_bar'].includes(String(t).toLowerCase()));
         let mandatoryCost = 0;
         let optionalCostMin = 0;
         let optionalCostMax = 0;
 
-        if (cat === 'CAFE') {
+        const rangeStart = Number(item.priceRange?.startPrice?.units);
+        const rangeEnd = Number(item.priceRange?.endPrice?.units);
+        if (Number.isFinite(rangeStart) && rangeStart > 0 && ['CAFE', 'RESTAURANT', 'DESSERT'].includes(cat)) {
           mandatoryCost = 0;
-          if (priceLevel === 1) { optionalCostMin = 150; optionalCostMax = 350; }
-          else if (priceLevel === 2) { optionalCostMin = 300; optionalCostMax = 600; }
-          else if (priceLevel === 3) { optionalCostMin = 500; optionalCostMax = 1000; }
-          else if (priceLevel === 4) { optionalCostMin = 1000; optionalCostMax = 2000; }
-          else { optionalCostMin = 250; optionalCostMax = 550; }
+          optionalCostMin = Math.round(rangeStart);
+          optionalCostMax = Number.isFinite(rangeEnd) && rangeEnd >= rangeStart ? Math.round(rangeEnd) : Math.round(rangeStart * 1.45);
+        } else if (cat === 'CAFE') {
+          mandatoryCost = 0;
+          if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 2800; }
+          else if (priceLevel === 3) { optionalCostMin = isGastroBar ? 950 : 600; optionalCostMax = isGastroBar ? 1550 : 950; }
+          else if (priceLevel === 2) { optionalCostMin = isGastroBar ? 750 : 350; optionalCostMax = isGastroBar ? 1200 : 650; }
+          else if (priceLevel === 1) { optionalCostMin = isGastroBar ? 550 : 200; optionalCostMax = isGastroBar ? 900 : 400; }
+          else { optionalCostMin = isGastroBar ? 800 : 300; optionalCostMax = isGastroBar ? 1350 : 600; }
         } else if (cat === 'RESTAURANT') {
           mandatoryCost = 0;
-          if (priceLevel === 1) { optionalCostMin = 200; optionalCostMax = 500; }
-          else if (priceLevel === 2) { optionalCostMin = 400; optionalCostMax = 900; }
-          else if (priceLevel === 3) { optionalCostMin = 800; optionalCostMax = 1800; }
-          else if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 3500; }
-          else { optionalCostMin = 350; optionalCostMax = 950; }
+          if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 2800; }
+          else if (priceLevel === 3) { optionalCostMin = isGastroBar ? 950 : 650; optionalCostMax = isGastroBar ? 1550 : 1050; }
+          else if (priceLevel === 2) { optionalCostMin = isGastroBar ? 750 : 450; optionalCostMax = isGastroBar ? 1200 : 850; }
+          else if (priceLevel === 1) { optionalCostMin = isGastroBar ? 550 : 250; optionalCostMax = isGastroBar ? 900 : 500; }
+          else { optionalCostMin = isGastroBar ? 800 : 400; optionalCostMax = isGastroBar ? 1350 : 850; }
         } else if (cat === 'DESSERT') {
           mandatoryCost = 0;
-          if (priceLevel === 1) { optionalCostMin = 100; optionalCostMax = 300; }
-          else if (priceLevel === 2) { optionalCostMin = 200; optionalCostMax = 500; }
-          else if (priceLevel === 3) { optionalCostMin = 400; optionalCostMax = 900; }
-          else { optionalCostMin = 150; optionalCostMax = 450; }
+          if (priceLevel === 1) { optionalCostMin = 150; optionalCostMax = 300; }
+          else if (priceLevel === 2) { optionalCostMin = 250; optionalCostMax = 450; }
+          else if (priceLevel === 3) { optionalCostMin = 350; optionalCostMax = 650; }
+          else if (priceLevel === 4) { optionalCostMin = 1500; optionalCostMax = 2800; }
+          else { optionalCostMin = 180; optionalCostMax = 400; }
         } else if (cat === 'BOWLING') {
           mandatoryCost = 350;
           optionalCostMin = 100;
@@ -2733,12 +2753,12 @@ async function getAdminPlacesWorker(request: Request, env: Env) {
       sortField === 'rating'
         ? `CASE WHEN p.rating IS NULL OR p.rating <= 0 THEN 1 ELSE 0 END ASC, p.rating ${orderDir}, COALESCE(p.review_count, 0) DESC, p.name COLLATE NOCASE ASC`
         : sortField === 'reviews'
-        ? `CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count ${orderDir}, p.name COLLATE NOCASE ASC`
-        : sortField === 'overall'
-        ? `COALESCE(s.overall, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
-        : sortField === 'mandatoryCost'
-        ? `COALESCE(c.mandatory_cost, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
-        : `p.name COLLATE NOCASE ${orderDir}`;
+          ? `CASE WHEN p.review_count IS NULL OR p.review_count <= 0 THEN 1 ELSE 0 END ASC, p.review_count ${orderDir}, p.name COLLATE NOCASE ASC`
+          : sortField === 'overall'
+            ? `COALESCE(s.overall, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+            : sortField === 'mandatoryCost'
+              ? `COALESCE(c.mandatory_cost, 0) ${orderDir}, p.name COLLATE NOCASE ASC`
+              : `p.name COLLATE NOCASE ${orderDir}`;
 
     const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM places p ${whereSql}`).bind(...bindings).first<{ total: number }>();
     const total = Number(countRow?.total ?? 0);

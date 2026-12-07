@@ -20,6 +20,7 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { HangoutLogo } from '@/components/shared/HangoutLogo';
 
 // ── 1. Fast GPU Scroll Reveal Component ──
 function ScrollReveal({
@@ -870,7 +871,7 @@ export default function HomePage() {
           {/* Logo — bigger and shifted right */}
           <div className="flex items-center ml-1 sm:ml-3">
             <Link href="/">
-              <h1 className="font-campus text-[26px] sm:text-[32px] font-extrabold tracking-[0.08em] text-white uppercase leading-none">HANG<span className="text-[#DC143C] font-serif-display lowercase italic font-normal">out</span></h1>
+              <HangoutLogo size="lg" />
             </Link>
           </div>
 
