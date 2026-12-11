@@ -63,8 +63,11 @@ cleanup.sql
 cleanup_keys.sql
 *.log
 
-# Scraper scripts, raw Places scrape caches, CSVs & Python cache
+# Scraper & scratch scripts, raw Places scrape caches, CSVs & Python cache
 /scraper/
+/scratch/
+scratch_*.js
+scratch_*.ts
 __pycache__/
 *.py[cod]
 

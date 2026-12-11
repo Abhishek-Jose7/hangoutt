@@ -756,6 +756,18 @@
       "next_steps": "[]",
       "source": "git_hook",
       "created_at": "2026-12-07T12:29:18.821Z"
+    },
+    {
+      "id": "cf224aef-0a3b-48bd-aed6-63fc6784ebf5",
+      "feature_id": "unclassified-work",
+      "worker_id": null,
+      "summary": "hoi",
+      "progress": 0,
+      "files_touched": "[\".ideos/context.md\",\".ideos/db.sqlite\",\".ideos/exports/checkpoints.json\",\".ideos/exports/features.json\",\"drizzle/migrations/0042_comfortable_dine_pricing.sql\",\"local.db\",\"scripts/apply_comfortable_pricing.py\",\"src/app/(app)/planner/[groupId]/page.tsx\",\"src/components/ItineraryJourneyTimeline.tsx\",\"src/components/quick-plan/ChosenRouteView.tsx\",\"src/lib/groq/prompts.ts\",\"src/lib/maps/pricing.ts\"]",
+      "blockers": "[]",
+      "next_steps": "[]",
+      "source": "git_hook",
+      "created_at": "2026-12-07T17:09:41.340Z"
     }
   ]
 }
